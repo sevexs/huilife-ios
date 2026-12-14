@@ -1,0 +1,81 @@
+# 慧生活 iOS 未签名构建（Codemagic）
+# 工程根：huilife-ios/app（xcodegen 生成 HangYuanTong.xcodeproj）
+workflows:
+  huilife-unsigned:
+    name: 慧生活 iOS（未签名）
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+      vars:
+        SCHEME: HangYuanTong
+        IOS_VER: "1.2.7"
+        IOS_BUILD: "12"
+    scripts:
+      - name: 装 xcodegen
+        script: |
+          set -e
+          brew install xcodegen
+          xcodegen --version
+
+      - name: 生成工程
+        script: |
+          set -e
+          cd app
+          xcodegen generate
+          ls -1
+
+      - name: 编译
+        script: |
+          set -e
+          cd app
+          set +e
+          xcodebuild \
+            -project HangYuanTong.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$IOS_VER" \
+            CURRENT_PROJECT_VERSION="$IOS_BUILD" \
+            build > build.log 2>&1
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            echo "编译失败（退出码 $RC），错误行："
+            grep -n "error:" build.log | head -40
+            echo "—— 失败汇总 ——"
+            grep -n -A 12 "The following build commands failed" build.log | head -40
+            exit $RC
+          fi
+          echo "编译通过"
+
+      - name: 打 ipa
+        script: |
+          set -e
+          cd app
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          if [ -z "$APP" ]; then
+            echo "没找到 .app，编译那一步没成功"
+            exit 1
+          fi
+          GOT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          GOTB=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          echo "包内版本：$GOT（build $GOTB）"
+          if [ "$GOT" != "$IOS_VER" ] || [ "$GOTB" != "$IOS_BUILD" ]; then
+            echo "版本对不上（期望 $IOS_VER / $IOS_BUILD）"
+            exit 1
+          fi
+          rm -rf Payload "Huilife-$IOS_VER.ipa"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry "Huilife-$IOS_VER.ipa" Payload
+          rm -rf Payload
+          ls -lh "Huilife-$IOS_VER.ipa"
+          shasum -a 256 "Huilife-$IOS_VER.ipa"
+
+    artifacts:
+      - app/*.ipa
+      - app/build.log

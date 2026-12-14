@@ -1,0 +1,419 @@
+/* ==================================================================
+   慧生活单功能版 —— 只保留慧生活798 那一套：接水 / 余额 / 积分任务
+   ------------------------------------------------------------------
+   这一层不改 app.js、不删 DOM，只把不属于慧生活的入口收起来：
+   桌面那套「课表 / 学习 / WIKI / 我的」和功能页里的其它卡片都不显示。
+   好处是主程序一行没动，升级网页层时不会和这份补丁打架。
+   ================================================================== */
+
+/* ---- 底部导航整排收起（这一版没有别的页可去） ---- */
+.tabbar { display: none !important; }
+
+/* 底栏没了，页面底部只留安全区，否则会空出 64px 白条 */
+.page { padding-bottom: calc(12px + env(safe-area-inset-bottom)) !important; }
+
+/* ---- 功能页：只留饮水 + 积分 ---- */
+/* 空调电量是财务处的，不是慧生活 */
+#mcElec { display: none !important; }
+
+/* 只剩一张小卡 → 单列铺满；「充值」药丸跟着贴到右边 */
+#cpPair { grid-template-columns: 1fr !important; }
+#cpPair .mc-rc { right: 8px !important; }
+
+/* 取快递 / 场地预约（和接水无关） */
+#pcCard { display: none !important; }
+
+/* 「每天自己跑一遍」那一行也收起来。
+   iOS 壳里没有 AndroidAuto 这套原生接口：定时跑、打开时补做都由安卓那边执行，
+   iOS 上两颗开关拨了也**没人跑**，点「允许后台运行」只会弹「仅手机版可用」。
+   留着它等于承诺一个做不到的功能 —— 想要就手动点「全部做」。 */
+#wtAuto { display: none !important; }
+
+/* 校园公告 / 校园服务 / 学校应用 / 洗衣房 */
+.cpchips { display: none !important; }
+
+/* ---- 账号管理：只留慧生活的两个账号 ---- */
+#accList .acc-row:not([data-row="wt-device"]):not([data-row="wt-score"]) {
+  display: none !important;
+}
+#accList .acc-gap { display: none !important; }
+/* 那句「密码只存在这台手机里」说的是教务/学习通，慧生活是短信登录 */
+#page-accounts .acc-note { display: none !important; }
+/* 账号页顶部那句「账号管理」，进来只为慧生活，收掉更干净 */
+#page-accounts .pagehead h1 { font-size: calc(21px * var(--fs-k, 1)); }
+
+/* 页头窄的时候「账号」那颗按钮不挤标题 */
+#hlAcc { width: 32px; padding: 0; flex: 0 0 auto; }
+
+/* 页头那颗「搜索」是搜校园服务 / 办事入口的，这一版没有那些 → 收起 */
+#cpSearch { display: none !important; }
+
+/* ==================================================================
+   多账号：顶部账号条 / 账号弹层 / 全部账号任务进度
+   ================================================================== */
+
+/* 原版页头那颗「慧生活 尾号 xxxx」胶囊收起来 —— 账号条在下面，
+   页头只留「账号」和「刷新」两颗图标，不挤标题。 */
+#wtAcctBar { display: none !important; }
+
+/* ---- 顶部账号条：点一下换号 ---- */
+#hlAccounts { margin: 0 0 10px; }
+.hl-bar { display: flex; align-items: center; gap: 7px; }
+.hl-bar-k {
+  flex: 0 0 auto; color: var(--sub);
+  font-size: calc(12px * var(--fs-k, 1));
+}
+.hl-chips {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; align-items: center; gap: 6px;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;   /* 父级 .scroll 是 pan-y，不写这条横滑会被吃掉 */
+  padding: 1px 0;
+}
+.hl-chips::-webkit-scrollbar { display: none; }
+.hl-chip {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 32px; padding: 0 11px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--card); color: var(--text);
+  font-family: inherit; font-size: calc(12px * var(--fs-k, 1));
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+}
+.hl-chip.on {
+  background: var(--accent); border-color: transparent;
+  color: var(--primary-ink); font-weight: 600;
+}
+.hl-chip:active { opacity: .72; }
+.hl-chip-t {
+  max-width: 94px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.hl-dot {
+  flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--faint);
+}
+.hl-dot.both { background: #34c759; }
+.hl-dot.dev { background: var(--accent); }
+.hl-dot.score { background: #f5a623; }
+.hl-chip.on .hl-dot { background: rgba(255, 255, 255, .9); }
+.hl-chip.busy .hl-dot {
+  width: 9px; height: 9px;
+  background: transparent;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: hlspin .7s linear infinite;
+}
+@keyframes hlspin { to { transform: rotate(360deg); } }
+.hl-add {
+  flex: 0 0 auto; width: 32px; height: 32px; padding: 0;
+  border: 1px dashed var(--line-strong); border-radius: 50%;
+  background: transparent; color: var(--accent);
+  font-family: inherit; font-size: 19px; line-height: 1;
+}
+.hl-add:active { background: var(--accent-soft); }
+.hl-more {
+  flex: 0 0 auto; padding: 8px 3px;
+  border: 0; background: transparent; color: var(--sub);
+  font-family: inherit; font-size: calc(12px * var(--fs-k, 1));
+}
+.hl-more:active { color: var(--accent); }
+
+/* ---- 账号弹层 ---- */
+.hl-sheetlist { margin: 4px 0 10px; }
+.hl-acctrow {
+  display: flex; align-items: center; gap: 4px;
+  border-bottom: .5px solid var(--line);
+  transition: transform .16s ease;
+}
+.hl-acctrow:last-child { border-bottom: 0; }
+.hl-acctrow.on { background: var(--accent-soft); border-radius: 12px; }
+/* 排序态：名字区不接点击（否则一拖就换号了），
+   被拖的那行要浮起来盖住邻居。 */
+.hl-acctrow.sort .hl-pick { pointer-events: none; }
+.hl-acctrow.hl-dragging {
+  transition: none; position: relative; z-index: 3;
+  background: rgb(var(--card-rgb)); border-radius: 12px;
+  box-shadow: 0 8px 20px rgba(16, 24, 40, .22);
+}
+.hl-grip {
+  flex: 0 0 auto; width: 44px; height: 44px;
+  display: grid; place-items: center;
+  color: var(--sub); touch-action: none; cursor: grab;
+}
+.hl-grip svg {
+  width: 20px; height: 20px; fill: none; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round;
+}
+.hl-grip:active { color: var(--accent); }
+.hl-ck-dim { opacity: .5; pointer-events: none; }
+/* 「参与做任务」用开关而不是小圆圈：
+   开关是「开 / 关」的语义，圆圈勾选容易被当成「选中这一行」。 */
+.hl-ck {
+  position: relative; flex: 0 0 auto;
+  width: 46px; height: 44px; padding: 0; margin-right: 3px;
+  border: 0; background: transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+.hl-ck::before {
+  content: ''; position: absolute; left: 50%; top: 50%;
+  width: 42px; height: 26px; margin: -13px 0 0 -21px;
+  border-radius: 13px; background: rgba(120, 128, 145, .34);
+  transition: background .18s ease;
+}
+.hl-ck::after {
+  content: ''; position: absolute; left: 50%; top: 50%;
+  width: 22px; height: 22px; margin: -11px 0 0 -19px;
+  border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .24);
+  transition: transform .2s cubic-bezier(.32, .9, .4, 1);
+}
+.hl-ck.on::before { background: var(--accent); }
+.hl-ck.on::after { transform: translateX(16px); }
+
+/* 副标题这一行：左边说清楚点了会怎样，右边「全选 / 全不选」 */
+.hl-shead {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 12px;
+}
+.hl-shead .sh-sub { flex: 1 1 auto; min-width: 0; margin: 0;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hl-allbtn {
+  flex: 0 0 auto; padding: 3px 2px;
+  border: 0; background: transparent; color: var(--accent);
+  font-family: inherit; font-size: calc(12.5px * var(--fs-k, 1));
+}
+.hl-allbtn:active { opacity: .6; }
+.hl-pick {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 10px 2px;
+  border: 0; background: transparent; color: var(--text);
+  font-family: inherit; text-align: left;
+}
+.hl-pick:active { opacity: .62; }
+.hl-nm {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: calc(14px * var(--fs-k, 1)); font-weight: 600;
+}
+.hl-st {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: calc(11.5px * var(--fs-k, 1)); color: var(--sub);
+}
+.hl-acctrow.on .hl-st { color: var(--accent); }
+.hl-act {
+  flex: 0 0 auto; padding: 6px 5px;
+  border: 0; background: transparent; color: var(--sub);
+  font-family: inherit; font-size: calc(12px * var(--fs-k, 1));
+}
+.hl-act.danger { color: var(--danger); }
+.hl-act:active { opacity: .55; }
+.hl-empty {
+  padding: 22px 8px; text-align: center;
+  color: var(--sub); font-size: calc(12.5px * var(--fs-k, 1));
+}
+
+.hl-addopts { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; }
+.hl-addopt {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--card); color: var(--text);
+  font-family: inherit; text-align: left;
+}
+.hl-addopt b { font-size: calc(14px * var(--fs-k, 1)); font-weight: 600; }
+.hl-addopt span {
+  color: var(--sub); font-size: calc(11.5px * var(--fs-k, 1)); line-height: 1.45;
+}
+.hl-addopt:active { background: var(--accent-soft); }
+
+/* ---- 全部账号任务进度 ---- */
+#hlTaskNote { margin: 0 0 6px; }
+#hlBatch {
+  margin: 2px 0 8px; padding: 10px 12px;
+  border-radius: 14px; background: var(--fill);
+}
+.hl-bhd { display: flex; align-items: center; gap: 8px; }
+.hl-bhd b {
+  flex: 1 1 auto; min-width: 0;
+  font-size: calc(12.5px * var(--fs-k, 1)); font-weight: 600;
+}
+#hlBatchCnt {
+  flex: 0 0 auto; color: var(--sub);
+  font-size: calc(11.5px * var(--fs-k, 1));
+  font-variant-numeric: tabular-nums;
+}
+.hl-bstop {
+  flex: 0 0 auto; padding: 3px 9px;
+  border: 1px solid var(--line-strong); border-radius: 999px;
+  background: transparent; color: var(--danger);
+  font-family: inherit; font-size: calc(11.5px * var(--fs-k, 1));
+}
+.hl-bstop:active { background: var(--line); }
+.hl-bclose {
+  flex: 0 0 auto; padding: 0 2px;
+  border: 0; background: transparent; color: var(--sub);
+  font-size: 18px; line-height: 1;
+}
+.hl-brow {
+  display: flex; align-items: center; gap: 7px;
+  margin-top: 6px; font-size: calc(12px * var(--fs-k, 1));
+}
+.hl-bdot {
+  flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--faint);
+}
+.hl-brow.run .hl-bdot { background: var(--accent); animation: hlpulse 1s ease-in-out infinite; }
+.hl-brow.done .hl-bdot { background: #34c759; }
+.hl-brow.skip .hl-bdot { background: #f5a623; }
+.hl-brow.bad .hl-bdot { background: var(--danger); }
+.hl-brow.stop .hl-bdot { background: var(--sub); }
+.hl-bname {
+  flex: 0 0 auto; max-width: 42%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 500;
+}
+.hl-bsub {
+  flex: 1 1 auto; min-width: 0; text-align: right;
+  color: var(--sub);
+  overflow: hidden; white-space: normal; line-height: 1.35;
+}
+@keyframes hlpulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+@media (max-width: 350px) {
+  .hl-bar-k { display: none; }
+  .hl-chip { padding: 0 9px; }
+  .hl-act { padding-left: 2px; padding-right: 2px; }
+}
+
+/* ---- 任务间隔 ---- */
+.hl-gap { margin: 2px 0 12px; }
+.hl-gap-k {
+  margin-bottom: 7px; color: var(--sub);
+  font-size: calc(12px * var(--fs-k, 1));
+}
+.hl-gap-opts { display: flex; gap: 7px; }
+.hl-gap-opt {
+  flex: 1 1 0; height: 34px; padding: 0 4px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); color: var(--text);
+  font-family: inherit; font-size: calc(12.5px * var(--fs-k, 1));
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+}
+.hl-gap-opt.on {
+  background: var(--accent); border-color: transparent;
+  color: var(--primary-ink); font-weight: 600;
+}
+.hl-gap-opt:active { opacity: .72; }
+.hl-gap-tip {
+  margin-top: 7px; color: var(--faint);
+  font-size: calc(11px * var(--fs-k, 1)); line-height: 1.45;
+}
+
+/* ---- 空状态：账号条里的添加入口 ---- */
+.hl-emptyadd {
+  flex: 1 1 auto; height: 32px; padding: 0 12px;
+  border: 1px dashed var(--line-strong); border-radius: 999px;
+  background: transparent; color: var(--accent);
+  font-family: inherit; font-size: calc(12px * var(--fs-k, 1));
+  text-align: left; -webkit-tap-highlight-color: transparent;
+}
+.hl-emptyadd:active { background: var(--accent-soft); }
+
+/* ---- 账号行右侧两个动作固定宽度，换行也对得齐 ---- */
+.hl-acts { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+.hl-act { min-width: 36px; text-align: center; }
+.hl-act-ghost { display: inline-block; width: 36px; }
+
+/* ---- 今日积分（积分卡里的一块） ----
+   放在「积分 / 累计 / 可兑」下面一条细线之后，不再是独立卡片：
+   独立卡会被「积分任务」整块推到屏幕外，而这两个数说的就是上面那几个数。 */
+.hl-tdcard {
+  display: flex; align-items: stretch;
+  margin: 9px 0 2px; padding: 11px 0 2px;
+  border-top: .5px solid var(--line);
+}
+.hl-td { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.hl-td + .hl-td { border-left: .5px solid var(--line); padding-left: 12px; }
+.hl-tdk { font-size: calc(11.5px * var(--fs-k, 1)); color: var(--sub); white-space: nowrap; }
+.hl-tdv { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
+.hl-tdv b {
+  font-size: calc(20px * var(--fs-k, 1)); font-weight: 700;
+  letter-spacing: -.3px; font-variant-numeric: tabular-nums;
+}
+.hl-tdv small { font-size: calc(11px * var(--fs-k, 1)); color: var(--sub); }
+#hlTdGot { color: var(--accent); }
+/* 估算值：比「今日获得」低半级 —— 它不是已经到账的钱 */
+#hlTdLeft { font-weight: 600; color: var(--text); }
+/* 窄屏三列只有 78px 可用：「¥0.00」+「余额」贴着分隔线，缩一号换回呼吸感 */
+@media (max-width: 360px) {
+  .hl-td + .hl-td { padding-left: 10px; }
+  .hl-tdv { gap: 4px; }
+  .hl-tdv b { font-size: calc(18px * var(--fs-k, 1)); }
+  .hl-tdv small { font-size: calc(10.5px * var(--fs-k, 1)); }
+}
+
+/* ================= 饮水卡：余额 + 今日三列 =================
+   余额从顶上那张小卡搬进饮水卡，和「今日消费 / 今日接水 / 今日充值」
+   排在一起 —— 和积分卡那块「今日获得 / 今日兑换 / 还能领」同一套读法。
+   🔴 小卡在 JS 把新卡画好之后才藏（body.hl-water-ready）：脚本没跑起来时
+      旧界面还在，不会变成一页没有余额的空白。 */
+body.hl-water-ready #cpPair { display: none !important; }
+
+.hl-whd {
+  display: flex; align-items: center; gap: 10px;
+  padding: 14px 16px 0;
+}
+.hl-wb { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.hl-wk {
+  flex: 0 0 auto;
+  font-size: calc(11.5px * var(--fs-k, 1)); color: var(--sub);
+}
+.hl-wv {
+  font-size: calc(24px * var(--fs-k, 1)); font-weight: 700;
+  letter-spacing: -.4px; font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* 「未登录 / 没读到」不是金额：小一号，别占着 24px 的信封字 */
+.hl-wv.unknown {
+  font-size: calc(13px * var(--fs-k, 1)); font-weight: 500; color: var(--sub);
+}
+/* 充值药丸原来绝对定位在栅格里，搬进头部后回到流里，靠 margin 顶到右边 */
+.hl-whd .mc-rc {
+  position: static; top: auto; right: auto;
+  margin-left: auto; flex: 0 0 auto;
+}
+
+.hl-wstats {
+  display: flex; align-items: stretch;
+  margin: 12px 16px 0; padding: 11px 0 12px;
+  border-top: .5px solid var(--line);
+  border-bottom: .5px solid var(--line);
+}
+.hl-ws {
+  flex: 1 1 0; min-width: 0;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.hl-ws + .hl-ws { border-left: .5px solid var(--line); padding-left: 12px; }
+.hl-wsk {
+  font-size: calc(11.5px * var(--fs-k, 1)); color: var(--sub);
+  white-space: nowrap;
+}
+.hl-wsv { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
+.hl-wsv b {
+  font-size: calc(19px * var(--fs-k, 1)); font-weight: 600;
+  letter-spacing: -.2px; font-variant-numeric: tabular-nums;
+}
+.hl-wsv small { font-size: calc(11px * var(--fs-k, 1)); color: var(--sub); }
+/* 和消费明细同一套方向色：花出去红、充进来绿（只表示方向） */
+.hl-wsv b.out { color: var(--danger); }
+.hl-wsv b.in { color: var(--ok); }
+
+@media (max-width: 360px) {
+  .hl-whd { padding: 13px 16px 0; gap: 8px; }
+  .hl-wb { gap: 6px; }
+  .hl-wv { font-size: calc(22px * var(--fs-k, 1)); }
+  .hl-ws + .hl-ws { padding-left: 10px; }
+  .hl-wsv b { font-size: calc(17px * var(--fs-k, 1)); }
+  .hl-wsv small { font-size: calc(10.5px * var(--fs-k, 1)); }
+}

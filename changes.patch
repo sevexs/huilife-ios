@@ -1,0 +1,494 @@
+diff -ruN '--exclude=web' '--exclude=Assets.xcassets' '--exclude=AppIcon60x60*' a/HangYuanTong/Bridge.swift b/HangYuanTong/Bridge.swift
+--- a/HangYuanTong/Bridge.swift	2026-12-13 03:45:43.027395000 +0800
++++ b/HangYuanTong/Bridge.swift	2026-12-14 20:40:46.766825000 +0800
+@@ -154,6 +154,35 @@
+         case "loadWater": return CredStore.loadText(.water)
+         case "waterState": return CredStore.textState(.water)
+         case "clearWater": CredStore.clear(.water); return ""
++        // 快捷指令也要知道「上次用的那台」（2026-12-14）。
++        // 网页接水成功后写进来，App Intents 在后台读它，不用打开 App。
++        case "saveLastDid":
++            UserDefaults.standard.set(arg(0), forKey: "hl.lastDid")
++            return ""
++        case "loadLastDid":
++            return UserDefaults.standard.string(forKey: "hl.lastDid") ?? ""
++        // 每次启动写进 UserDefaults 的「正在接水」记录：快捷指令在后台
++        // 接完水，用户再打开 App 时要能看见那颗「停止」，所以网页开机先读它。
++        case "saveLive":
++            UserDefaults.standard.set(arg(0), forKey: "hl.liveDid")
++            UserDefaults.standard.set(arg(1), forKey: "hl.liveName")
++            UserDefaults.standard.set(Double(arg(2)) ?? Date().timeIntervalSince1970 * 1000,
++                                      forKey: "hl.liveAt")
++            return ""
++        case "clearLive":
++            UserDefaults.standard.removeObject(forKey: "hl.liveDid")
++            UserDefaults.standard.removeObject(forKey: "hl.liveName")
++            UserDefaults.standard.removeObject(forKey: "hl.liveAt")
++            return ""
++        case "loadLive":
++            let ldid = UserDefaults.standard.string(forKey: "hl.liveDid") ?? ""
++            let lat = UserDefaults.standard.double(forKey: "hl.liveAt")
++            if ldid.isEmpty || lat <= 0 { return "" }
++            let lname = UserDefaults.standard.string(forKey: "hl.liveName") ?? ""
++            let lo: [String: Any] = ["did": ldid, "name": lname, "at": lat]
++            if let ld = try? JSONSerialization.data(withJSONObject: lo),
++               let ls = String(data: ld, encoding: .utf8) { return ls }
++            return ""
+         // 财务处（缴费）。和安卓 saveCw/loadCw/cwState/clearCw 同名同义。
+         case "saveCw": return CredStore.saveText(.cw, arg(0))
+         case "loadCw": return CredStore.loadText(.cw)
+diff -ruN '--exclude=web' '--exclude=Assets.xcassets' '--exclude=AppIcon60x60*' a/HangYuanTong/Info.plist b/HangYuanTong/Info.plist
+--- a/HangYuanTong/Info.plist	2026-12-13 03:45:43.027395000 +0800
++++ b/HangYuanTong/Info.plist	2026-12-14 20:36:55.411825000 +0800
+@@ -5,11 +5,28 @@
+ 	<key>CFBundleDevelopmentRegion</key>
+ 	<string>zh_CN</string>
+ 	<key>CFBundleDisplayName</key>
+-	<string>航院通</string>
++	<string>慧生活</string>
+ 	<key>CFBundleExecutable</key>
+ 	<string>$(EXECUTABLE_NAME)</string>
+ 	<key>CFBundleIdentifier</key>
+ 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
++	<!-- 2026-12-14：快捷指令 / 外部链接。
++	     huilife://water/start        → 接上次用的那台
++	     huilife://water/start?did=xx → 接指定的那台
++	     huilife://water/stop         → 停止当前这次
++	     🔴 只有这里声明了，系统才会把 URL 交给 SceneDelegate；
++	        接收与执行在 SceneDelegate + WebViewController.handleDeepLink。 -->
++	<key>CFBundleURLTypes</key>
++	<array>
++		<dict>
++			<key>CFBundleURLName</key>
++			<string>com.hobson.huilife</string>
++			<key>CFBundleURLSchemes</key>
++			<array>
++				<string>huilife</string>
++			</array>
++		</dict>
++	</array>
+ 	<key>CFBundleInfoDictionaryVersion</key>
+ 	<string>6.0</string>
+ 	<!-- 桌面图标来自 Assets.xcassets/AppIcon.appiconset（0.56.1 才配的）。
+diff -ruN '--exclude=web' '--exclude=Assets.xcassets' '--exclude=AppIcon60x60*' a/HangYuanTong/QuickWater.swift b/HangYuanTong/QuickWater.swift
+--- a/HangYuanTong/QuickWater.swift	1970-01-01 08:00:00.000000000 +0800
++++ b/HangYuanTong/QuickWater.swift	2026-12-14 20:40:52.028825000 +0800
+@@ -0,0 +1,252 @@
++import AppIntents
++import Foundation
++
++/// 快捷指令的「不打开 App」通道（iOS 16+）。
++///
++/// ## 为什么单独写一份请求，不复用网页
++///
++/// 快捷指令要在**后台**跑：不弹界面、不等 WKWebView 加载三兆脚本。
++/// 接水这一个调用很简单 —— 读钥匙串里的账号册拿设备 token，直接
++/// `GET /dev/start`。字段、请求头、错误码文案照 `native.js` 抄齐；
++/// 协议改动时**两边都要改**（`native.js` 的 `WATER.start` 与这里）。
++///
++/// ## 为什么只有这两步（开始 / 停止）
++///
++/// 这俩是唯一有副作用、也最常被「一键触发」的动作。余额、设备、任务
++/// 那些要看结果，还是让用户打开 App 看界面。
++@available(iOS 16.0, *)
++enum WaterQuick {
++
++    static let base = "https://i.ilife798.com/api/v1"
++    static let ua = "Android_ilife798_3.1.9"
++    static let version = "3.1.9"
++
++    /// 「上次用的那台」——网页与快捷指令共用这一格（UserDefaults）。
++    static let lastDidKey = "hl.lastDid"
++
++    /// 业务 code 的表，和 `native.js` 的 `WATER.start` 一字不差。
++    static let errMap: [String: String] = [
++        "-99": "登录已过期，请重新登录",
++        "-21": "账号无设备控制权限，先在官方 App 登录设备端",
++        "-88": "未签约代扣协议，请到慧生活798 签约",
++        "-87": "代扣签约已过期，请到慧生活798 重新签约",
++        "-52": "账户欠费了，先充值",
++        "-20": "还没绑定一卡通，要先去慧生活798 里绑",
++        "-19": "设备正在准备，等几秒再试一次",
++        "-82": "需要先支付",
++    ]
++
++    /// 从钥匙串那本账里取「当前账号」的设备 token。
++    /// 老格式（顶层 token / 顶层 device）也认，和 `native.js` 的 wLoad 一样。
++    static func deviceToken() -> String? {
++        let raw = CredStore.loadText(.water)
++        guard !raw.isEmpty,
++              let d = raw.data(using: .utf8),
++              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
++        else { return nil }
++
++        if let list = o["list"] as? [[String: Any]], !list.isEmpty {
++            let cur = (o["cur"] as? String) ?? ""
++            let e = list.first(where: { ($0["key"] as? String) == cur }) ?? list[0]
++            if let dev = e["device"] as? [String: Any],
++               let t = dev["token"] as? String, !t.isEmpty {
++                return t
++            }
++        }
++        if let dev = o["device"] as? [String: Any],
++           let t = dev["token"] as? String, !t.isEmpty {
++            return t
++        }
++        if let t = o["token"] as? String, !t.isEmpty { return t }
++        return nil
++    }
++
++    /// 一次 GET。返回 (状态码, JSON 字典)。
++    static func req(_ path: String, token: String) async throws -> (status: Int, json: [String: Any]) {
++        guard let url = URL(string: base + path) else {
++            throw QuickErr("地址不对")
++        }
++        var r = URLRequest(url: url)
++        r.httpMethod = "GET"
++        r.timeoutInterval = 15
++        r.setValue(ua, forHTTPHeaderField: "User-Agent")
++        r.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
++        r.setValue("zh-Hans-CN;q=1", forHTTPHeaderField: "Accept-Language")
++        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
++        r.setValue("1,1", forHTTPHeaderField: "ApplicationType")
++        r.setValue(version, forHTTPHeaderField: "VersionCode")
++        r.setValue(token, forHTTPHeaderField: "Authorization")
++        let (data, resp) = try await URLSession.shared.data(for: r)
++        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
++        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
++        return (status, obj)
++    }
++
++    static func codeOf(_ js: [String: Any]) -> Int {
++        if let n = js["code"] as? NSNumber { return n.intValue }
++        if let s = js["code"] as? String { return Int(s) ?? -9999 }
++        return -9999
++    }
++
++    /// 列设备，返回 (编号, 名字)。读不到返回空数组 —— 不猜。
++    static func devices(token: String) async -> [(id: String, name: String)] {
++        guard let r = try? await req("/ui/app/master", token: token),
++              r.status == 200,
++              let data = r.json["data"] as? [String: Any],
++              let favos = data["favos"] as? [[String: Any]]
++        else { return [] }
++        var out: [(id: String, name: String)] = []
++        for it in favos {
++            let id: String
++            if let s = it["id"] as? String { id = s.trimmingCharacters(in: .whitespacesAndNewlines) }
++            else if let n = it["id"] as? NSNumber { id = n.stringValue }
++            else { id = "" }
++            if id.isEmpty { continue }
++            let name = (it["name"] as? String) ?? ""
++            out.append((id: id, name: name))
++        }
++        return out
++    }
++
++    /// 开始接水：指定设备 → 否则上次用的那台 → 否则设备列表第一台。
++    static func start(did: String?) async -> String {
++        guard let token = deviceToken() else {
++            return "还没登录饮水账号，先在慧生活里登录一次"
++        }
++        var id = did ?? ""
++        var name = ""
++        if id.isEmpty {
++            id = UserDefaults.standard.string(forKey: lastDidKey) ?? ""
++        }
++        if id.isEmpty {
++            guard let first = await devices(token: token).first else {
++                return "没读到饮水机，先打开慧生活看看"
++            }
++            id = first.id
++            name = first.name
++        }
++        let enc = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
++        // 91 = 商家钱包，21 = 支付宝免密代扣（和 native.js 一样两条通道轮着试）
++        let plan = [91, 21]
++        let switchable: Set<Int> = [-88, -87, -82]
++        var lastMsg = "启动失败"
++        for (i, ptype) in plan.enumerated() {
++            let path = "/dev/start?did=\(enc)&upgrade=true&ptype=\(ptype)&rcp=false&cnt=1&args="
++            do {
++                let r = try await req(path, token: token)
++                if r.status == 202 { return "请求太频繁，等几分钟再试" }
++                if r.status != 200 { return "饮水服务没响应" }
++                let code = codeOf(r.json)
++                if code == 0 {
++                    let now = Date().timeIntervalSince1970 * 1000
++                    UserDefaults.standard.set(id, forKey: lastDidKey)
++                    // 让网页下次打开时知道「有一台在接水」（显示「停止」而不是「接水」）
++                    UserDefaults.standard.set(id, forKey: "hl.liveDid")
++                    UserDefaults.standard.set(name, forKey: "hl.liveName")
++                    UserDefaults.standard.set(now, forKey: "hl.liveAt")
++                    return "已经启动了，接完记得停止"
++                }
++                let msg = (r.json["msg"] as? String) ?? ""
++                if code == -99 { return "登录已过期，请重新登录" }
++                if let hit = errMap[String(code)] {
++                    if i == 0 && switchable.contains(code) { lastMsg = hit; continue }
++                    return hit
++                }
++                // 没见过的 code 换条通道再试一次（和 native.js 的 again=true 一致）
++                lastMsg = msg.isEmpty ? "启动失败（code=\(code)）" : msg
++                if i == plan.count - 1 { return lastMsg }
++            } catch {
++                // 网络异常**不换通道**：那一发可能已经生效了（会扣钱）
++                return "连不上饮水服务：\(error.localizedDescription)"
++            }
++        }
++        return lastMsg
++    }
++
++    static func stop(did: String?) async -> String {
++        guard let token = deviceToken() else {
++            return "还没登录饮水账号，先在慧生活里登录一次"
++        }
++        var id = did ?? ""
++        if id.isEmpty {
++            id = UserDefaults.standard.string(forKey: lastDidKey) ?? ""
++        }
++        if id.isEmpty {
++            return "不知道哪台在接水，先打开慧生活看看"
++        }
++        let enc = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
++        do {
++            let r = try await req("/dev/end?did=\(enc)&rcp=false", token: token)
++            if r.status == 202 { return "请求太频繁，等几分钟再试" }
++            if r.status != 200 { return "饮水服务没响应" }
++            let code = codeOf(r.json)
++            if code == 0 { return "停止请求已发出，等设备结束和账单结算" }
++            if code == -99 { return "登录已过期，请重新登录" }
++            let msg = (r.json["msg"] as? String) ?? ""
++            return msg.isEmpty ? "停止失败（code=\(code)）" : msg
++        } catch {
++            return "连不上饮水服务：\(error.localizedDescription)"
++        }
++    }
++}
++
++struct QuickErr: LocalizedError {
++    let text: String
++    init(_ t: String) { text = t }
++    var errorDescription: String? { text }
++}
++
++// MARK: - 快捷指令里的两个动作
++
++@available(iOS 16.0, *)
++struct StartWaterIntent: AppIntent {
++    static var title: LocalizedStringResource = "开始接水"
++    static var description = IntentDescription("不打开 App，直接接上次用的那台饮水机。")
++    /// 默认就是 false；写明是为了防止以后有人误改。
++    static var openAppWhenRun: Bool = false
++
++    func perform() async throws -> some IntentResult & ProvidesDialog {
++        let msg = await WaterQuick.start(did: nil)
++        return .result(dialog: IntentDialog(stringLiteral: msg))
++    }
++}
++
++@available(iOS 16.0, *)
++struct StopWaterIntent: AppIntent {
++    static var title: LocalizedStringResource = "停止接水"
++    static var description = IntentDescription("不打开 App，停止上次接水的那台饮水机。")
++    static var openAppWhenRun: Bool = false
++
++    func perform() async throws -> some IntentResult & ProvidesDialog {
++        let msg = await WaterQuick.stop(did: nil)
++        return .result(dialog: IntentDialog(stringLiteral: msg))
++    }
++}
++
++/// 让这两个动作直接出现在「快捷指令」App 的「慧生活」分组里，
++/// 不用手动去搜 App Intent。
++@available(iOS 16.0, *)
++struct HuilifeShortcuts: AppShortcutsProvider {
++    static var shortcutTileColor: ShortcutTileColor = .blue
++
++    static var appShortcuts: [AppShortcut] {
++        AppShortcut(
++            intent: StartWaterIntent(),
++            phrases: [
++                "用\(.applicationName)接水",
++                "用\(.applicationName)开始接水",
++            ],
++            shortTitle: "开始接水",
++            systemImageName: "drop.fill"
++        )
++        AppShortcut(
++            intent: StopWaterIntent(),
++            phrases: [
++                "用\(.applicationName)停止接水",
++                "用\(.applicationName)停水",
++            ],
++            shortTitle: "停止接水",
++            systemImageName: "stop.fill"
++        )
++    }
++}
+diff -ruN '--exclude=web' '--exclude=Assets.xcassets' '--exclude=AppIcon60x60*' a/HangYuanTong/SceneDelegate.swift b/HangYuanTong/SceneDelegate.swift
+--- a/HangYuanTong/SceneDelegate.swift	2026-12-13 03:45:43.027395000 +0800
++++ b/HangYuanTong/SceneDelegate.swift	2026-12-14 20:36:39.373825000 +0800
+@@ -8,12 +8,21 @@
+ /// “UIScene life cycle is required for apps built with this SDK”。
+ /// 这一版之前就是老写法（在 AppDelegate 里 `UIWindow(frame:)`），
+ /// 换到 Xcode 27 之后全平台都起不来了。
++///
++/// 2026-12-14：多了第二个职责 —— **接住快捷指令送进来的链接**。
++/// `huilife://water/start` 这类 URL 由系统派到这里（冷启动走
++/// `connectionOptions`，App 已在前台走 `openURLContexts`），
++/// 转给 `WebViewController` 在网页里执行接水。网页还没加载完时
++/// 控制器会自己排队，这里不关心时机。
+ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+ 
+     /// 🔴 必须强引用住。UIKit 只是弱着问 SceneDelegate 要 window，
+     /// 这里不留一份，方法一返回窗口就没了 —— 表现是启动后黑屏，或者直接退桌面。
+     var window: UIWindow?
+ 
++    /// 根控制器留一份：之后从外部再打开链接时要用它转交。
++    private var root: WebViewController?
++
+     func scene(_ scene: UIScene,
+                willConnectTo session: UISceneSession,
+                options connectionOptions: UIScene.ConnectionOptions) {
+@@ -22,8 +31,20 @@
+         guard let windowScene = scene as? UIWindowScene else { return }
+ 
+         let win = UIWindow(windowScene: windowScene)
+-        win.rootViewController = WebViewController()
++        let vc = WebViewController()
++        root = vc
++        win.rootViewController = vc
+         win.makeKeyAndVisible()
+         window = win
++
++        // 冷启动就是被快捷指令拉起来的：URL 在这里（不会再来一次 openURLContexts）。
++        if let u = connectionOptions.urlContexts.first?.url {
++            vc.handleDeepLink(u)
++        }
++    }
++
++    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
++        guard let u = URLContexts.first?.url else { return }
++        root?.handleDeepLink(u)
+     }
+ }
+diff -ruN '--exclude=web' '--exclude=Assets.xcassets' '--exclude=AppIcon60x60*' a/HangYuanTong/Shim.swift b/HangYuanTong/Shim.swift
+--- a/HangYuanTong/Shim.swift	2026-12-13 03:45:43.027395000 +0800
++++ b/HangYuanTong/Shim.swift	2026-12-14 20:40:46.806825000 +0800
+@@ -105,6 +105,13 @@
+         loadWater: function () { return sync('loadWater'); },
+         waterState: function () { return sync('waterState'); },
+         clearWater: function () { return sync('clearWater'); },
++        // 快捷指令与网页共用的「上次用的那台」
++        saveLastDid: function (d) { return sync('saveLastDid', d); },
++        loadLastDid: function () { return sync('loadLastDid'); },
++        // 快捷指令在后台起的接水：网页打开时靠这条记录恢复「停止」按钮
++        saveLive: function (did, name, at) { return sync('saveLive', did, name, at); },
++        clearLive: function () { return sync('clearLive'); },
++        loadLive: function () { return sync('loadLive'); },
+         // 财务处（缴费）
+         saveCw: function (j) { return sync('saveCw', j); },
+         loadCw: function () { return sync('loadCw'); },
+diff -ruN '--exclude=web' '--exclude=Assets.xcassets' '--exclude=AppIcon60x60*' a/HangYuanTong/WebViewController.swift b/HangYuanTong/WebViewController.swift
+--- a/HangYuanTong/WebViewController.swift	2026-12-13 03:45:43.027395000 +0800
++++ b/HangYuanTong/WebViewController.swift	2026-12-14 20:36:49.621825000 +0800
+@@ -182,6 +182,64 @@
+         vc.preferredControlTintColor = UIColor(red: 0.13, green: 0.45, blue: 0.86, alpha: 1)
+         present(vc, animated: true)
+     }
++
++    // MARK: - 快捷指令深链（huilife://water/start）
++
++    /// 网页什么时候能接深链：`didFinish` 之后。之前来的链接先排队。
++    private var pageReady = false
++    private var pendingLink: URL?
++    private var linkTries = 0
++
++    /// 从快捷指令 / 外部打开的链接。
++    /// 支持 `huilife://water/start`（接上次用的那台）、
++    /// `huilife://water/start?did=xxx`（指定设备）、`huilife://water/stop`。
++    func handleDeepLink(_ url: URL) {
++        guard (url.scheme ?? "").lowercased() == "huilife" else { return }
++        pendingLink = url
++        linkTries = 0
++        flushDeepLink()
++    }
++
++    /// 把排队的链接交给网页里的 `window.hlDeepLink(动作, 设备号)`。
++    /// 网页脚本还没就位（返回的不是 "ok"）就隔 0.4 秒再试，最多 10 秒。
++    private func flushDeepLink() {
++        guard pageReady, let url = pendingLink else { return }
++        let parts = [url.host, url.path].compactMap { $0 }
++            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() }
++            .filter { !$0.isEmpty }
++        // huilife://water/start → ["water", "start"] → "start"
++        let action = parts.last ?? ""
++        guard action == "start" || action == "stop" else {
++            pendingLink = nil
++            return
++        }
++        let rawDid = URLComponents(url: url, resolvingAgainstBaseURL: false)?
++            .queryItems?.first(where: { $0.name == "did" })?.value ?? ""
++        // 设备号一般就是数字，但既然来自外部就按字符串转义，别让引号打断 JS。
++        let safeDid = rawDid
++            .replacingOccurrences(of: "\\", with: "\\\\")
++            .replacingOccurrences(of: "\"", with: "\\\"")
++            .replacingOccurrences(of: "\n", with: " ")
++            .replacingOccurrences(of: "\r", with: " ")
++        let js = "window.hlDeepLink ? window.hlDeepLink(\"\(action)\", \"\(safeDid)\") : \"no\""
++        webView.evaluateJavaScript(js) { [weak self] res, _ in
++            guard let self = self else { return }
++            if let s = res as? String, s == "ok" {
++                self.pendingLink = nil
++                self.linkTries = 0
++                return
++            }
++            if self.linkTries < 25 {
++                self.linkTries += 1
++                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
++                    self?.flushDeepLink()
++                }
++            } else {
++                self.pendingLink = nil
++                self.linkTries = 0
++            }
++        }
++    }
+ }
+ 
+ // MARK: - 导航
+@@ -223,6 +281,12 @@
+         if e.code == NSURLErrorCancelled { return }
+         showFatal("页面没能载入：\(e.localizedDescription)")
+     }
++
++    /// 页面加载完：该执行排队的快捷指令链接了。
++    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
++        pageReady = true
++        flushDeepLink()
++    }
+ }
+ 
+ // MARK: - 同步通道 + 防崩
+diff -ruN '--exclude=web' '--exclude=Assets.xcassets' '--exclude=AppIcon60x60*' a/project.yml b/project.yml
+--- a/project.yml	2026-12-13 03:45:43.027395000 +0800
++++ b/project.yml	2026-12-14 20:36:55.545825000 +0800
+@@ -27,14 +27,14 @@
+         buildPhase: resources
+     settings:
+       base:
+-        PRODUCT_BUNDLE_IDENTIFIER: com.hobson.hangyuantong
++        PRODUCT_BUNDLE_IDENTIFIER: com.hobson.huilife
+         # 🔴 这两行是**本地兜底**，CI 每次都用 mobile/ios/version.json 的值覆盖
+         #    （codemagic.yaml「编译」那步传 MARKETING_VERSION / CURRENT_PROJECT_VERSION，
+         #    「打 ipa」那步还会从包内读回来核对）。以前兜底写的是 0.1.0/1，
+         #    本地 xcodegen + xcodebuild 出来的包版本就是 0.1.0 —— SideStore 认为
+         #    没有更新，装上去还是旧版。改版时和 version.json 一起动。
+-        MARKETING_VERSION: "0.57.1"
+-        CURRENT_PROJECT_VERSION: "339"
++        MARKETING_VERSION: "1.2.7"
++        CURRENT_PROJECT_VERSION: "12"
+         # 桌面图标：Assets.xcassets/AppIcon.appiconset（0.56.1 补的，
+         # 之前完全没有资产目录 ⇒ ipa 里零 AppIcon，桌面一块空白）。
+         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

@@ -1,0 +1,8 @@
+.DS_Store
+app/build/
+app/build.log
+app/Payload/
+app/HangYuanTong.xcodeproj/
+*.xcuserstate
+xcuserdata/
+DerivedData/

@@ -1,0 +1,85 @@
+name: Build iOS unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/ios-build.yml"
+
+jobs:
+  build-ipa:
+    name: 慧生活 iOS（未签名 IPA）
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: app
+        run: |
+          xcodegen generate
+          ls -1
+
+      - name: Build (unsigned)
+        working-directory: app
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project HangYuanTong.xcodeproj \
+            -scheme HangYuanTong \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=1.2.7 \
+            CURRENT_PROJECT_VERSION=12 \
+            build 2>&1 | tee build.log | tail -80
+
+      - name: Package IPA
+        working-directory: app
+        shell: bash
+        run: |
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          if [ -z "$APP" ]; then
+            echo "没找到 .app，编译未成功"
+            exit 1
+          fi
+          GOT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          GOTB=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          echo "包内版本：$GOT（build $GOTB）"
+          if [ "$GOT" != "1.2.7" ] || [ "$GOTB" != "12" ]; then
+            echo "版本对不上（期望 1.2.7 / 12）"
+            exit 1
+          fi
+          rm -rf Payload "Huilife-1.2.7.ipa"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry "Huilife-1.2.7.ipa" Payload
+          rm -rf Payload
+          ls -lh "Huilife-1.2.7.ipa"
+          shasum -a 256 "Huilife-1.2.7.ipa"
+
+      - name: Upload IPA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Huilife-1.2.7-unsigned
+          path: |
+            app/Huilife-1.2.7.ipa
+            app/build.log
+          if-no-files-found: warn
+          retention-days: 14

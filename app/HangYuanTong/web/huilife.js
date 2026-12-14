@@ -506,7 +506,7 @@
       '<span id="hlBatchCnt"></span>' +
       '<button id="hlBatchStop" class="hl-bstop" hidden>停下</button>' +
       '<button id="hlBatchClose" class="hl-bclose" hidden aria-label="收起">×</button>' +
-    '</div><div id="hlBatchList"></div>';
+    '</div><div id="hlBatchList"></div><div id="hlBatchSum" class="hl-bsum" hidden></div>';
 
   if (todohd && todohd.parentNode) {
     todohd.parentNode.insertBefore(taskNote, todohd.nextSibling);
@@ -566,6 +566,17 @@
         '<span class="hl-bsub">' + esc(sub) + '</span></div>';
     }
     $('hlBatchList').innerHTML = out;
+    var sm = $('hlBatchSum');
+    if (sm) {
+      var S = hlTodaySum();
+      sm.hidden = !S.accounts;
+      if (S.accounts) {
+        sm.innerHTML = '<span class="hl-bsum-k">全部 ' + S.accounts + ' 个号今日合计</span>' +
+          '<span class="hl-bsum-v got">获得 <b>' + (S.anyGot ? ('+' + S.got) : '—') + '</b></span>' +
+          '<span class="hl-bsum-v">兑换 <b>' + hlMoney(S.cash) + '</b></span>';
+      }
+    }
+    try { hlTodayPaint(); } catch (e) { }
   }
 
   function hlPaintTaskMeta() {
@@ -819,6 +830,7 @@
       /* 换号后余额和「今天的账」都是上一个号的，重画一次先清成 —，
          等这个号的账单读回来再填。 */
       try { hlWaterPaint(); hlBillBrief(); } catch (e) { }
+      try { hlTodayMount(); hlTodayPaint(); } catch (e) { }
       return r;
     };
   }
@@ -857,11 +869,13 @@
   }
 
   /* ---------- 8.6 今日积分卡 ----------
-     两个数都从「今天的基准」推：
-       · 今日获得 = 累计积分 − 今天第一次读到的累计（含官方 App 里挣的）
-       · 今日兑换 = 这台手机上兑换成功的金额累加（本机点的那一下才算，
+     每个账号单独记一本当天的账：{ d: 'YYYY-M-D', a: { key: { base, got, cash } } }
+       · 今日获得 = 该账号「累计积分」− 该账号今天第一次读到的累计（含官方 App 里挣的）
+       · 今日兑换 = 该账号在本机兑换成功的金额累加（本机点的那一下才算，
                     别处换的不知道，也不编）
-     累计分读不到时写「—」，不写 0 —— 「没读到」和「今天挣了 0 分」是两件事。 */
+       · 全部账号合计 = Σ 各号今日获得 / Σ 各号今日兑换
+     以前只有一份全机通用的 base/cash：批量跑多个号时会拿 B 号的累计去减
+     A 号的基准，数字会乱跳；兑换金额也混成一笔、切号不清零。 */
   var K_TODAY = 'hl.today';
 
   function hlDayKey() {
@@ -869,29 +883,92 @@
     return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
   }
 
-  function hlSaveToday() { try { store.set(K_TODAY, HL.today); } catch (e) { } }
+  function hlTodaySave() { try { store.set(K_TODAY, HL.today); } catch (e) { } }
 
-  function hlTodayState() {
+  function hlTodayKey() {
+    return String(hlCurKey() || '_');
+  }
+
+  /* 整本书：当天第一次进来时重置；旧格式（单个 base/cash）顺手迁到当前账号。 */
+  function hlTodayBook() {
     if (!HL.today || typeof HL.today !== 'object') HL.today = store.get(K_TODAY, null) || {};
     var d = hlDayKey();
-    if (HL.today.d !== d) {
-      HL.today = { d: d, base: null, got: 0, cash: 0 };
-      hlSaveToday();
+    if (HL.today.d !== d || !HL.today.a || typeof HL.today.a !== 'object') {
+      var old = HL.today;
+      var book = { d: d, a: {} };
+      if (old && old.d === d && !old.a && (old.base != null || old.cash)) {
+        var ck = hlTodayKey();
+        if (ck && ck !== '_') {
+          book.a[ck] = {
+            base: (typeof old.base === 'number' && isFinite(old.base)) ? old.base : null,
+            got: 0,
+            cash: Number(old.cash) || 0
+          };
+        }
+      }
+      HL.today = book;
+      hlTodaySave();
     }
-    if (typeof HL.today.cash !== 'number' || !isFinite(HL.today.cash)) HL.today.cash = 0;
     return HL.today;
   }
 
+  function hlTodayClean(r) {
+    if (!r || typeof r !== 'object') r = {};
+    if (typeof r.got !== 'number' || !isFinite(r.got)) r.got = 0;
+    if (typeof r.cash !== 'number' || !isFinite(r.cash)) r.cash = 0;
+    if (r.base != null && (typeof r.base !== 'number' || !isFinite(r.base))) r.base = null;
+    return r;
+  }
+
+  /* 只读某个号的记录，没有就返回 null —— 画合计时不能顺手建空记录。 */
+  function hlTodayPeek(key) {
+    var bk = hlTodayBook();
+    var k = String(key || '');
+    if (!k || !bk.a[k]) return null;
+    return hlTodayClean(bk.a[k]);
+  }
+
+  /* 取当前账号的记录（没有就建），用于写入。 */
+  function hlTodayRec() {
+    var bk = hlTodayBook();
+    var k = hlTodayKey();
+    bk.a[k] = hlTodayClean(bk.a[k] || { base: null, got: 0, cash: 0 });
+    return bk.a[k];
+  }
+
   function hlTodaySync() {
-    var t = hlTodayState();
     var sc = (typeof WT !== 'undefined' && WT) ? WT.score : null;
     var total = (sc && typeof sc.total === 'number' && isFinite(sc.total)) ? sc.total : null;
-    if (total == null) return t;
-    if (t.base == null) { t.base = total; hlSaveToday(); return t; }
+    var cur = hlTodayPeek(hlTodayKey()) || { base: null, got: 0, cash: 0 };
+    if (total == null) return cur;
+    if (hlTodayKey() === '_') return cur;
+    var t = hlTodayRec();
+    if (t.base == null) { t.base = total; hlTodaySave(); return t; }
     var got = total - t.base;
     if (got < 0) got = 0;          /* 万一平台把累计分也扣了，不显示负数 */
-    if (got !== t.got) { t.got = got; hlSaveToday(); }
+    if (got !== t.got) { t.got = got; hlTodaySave(); }
     return t;
+  }
+
+  /* 全部账号合计：只算本机账号册里还在的号，删掉的、残留的不算。 */
+  function hlTodaySum() {
+    var bk = hlTodayBook();
+    var list = hlBookList();
+    var keys = list.length ? list.map(function (a) { return String(a.key); }) : Object.keys(bk.a);
+    var got = 0, cash = 0, n = 0, anyGot = false;
+    for (var i = 0; i < keys.length; i++) {
+      var r = hlTodayPeek(keys[i]);
+      if (!r) continue;
+      got += r.got || 0;
+      cash += r.cash || 0;
+      n += 1;
+      if (r.base != null) anyGot = true;
+    }
+    return { n: n, got: got, cash: cash, anyGot: anyGot, accounts: list.length };
+  }
+
+  function hlMoney(v) {
+    return '¥' + (Number(v) || 0).toFixed(2);
   }
 
   /* 今日还能领：把任务行右边那两列乘起来 —— Σ(分值 × 剩余次数)，签到算一次。
@@ -929,12 +1006,23 @@
     var known = !!(sc && typeof sc.total === 'number' && isFinite(sc.total));
     var g = $('hlTdGot'), c = $('hlTdCash'), l = $('hlTdLeft');
     if (g) g.textContent = known ? ('+' + t.got) : '—';
-    if (c) c.textContent = '¥' + t.cash.toFixed(2);
+    if (c) c.textContent = hlMoney(t.cash);
     if (l) {
       var L = hlLeftEst();
       if (!L || (!L.n && L.rows)) l.textContent = '—';
       else if (!L.rows) l.textContent = '0';
       else l.textContent = (L.unknown ? '≥' : '≈') + L.sum;
+    }
+    var sum = $('hlTdSum');
+    if (sum) {
+      var S = hlTodaySum();
+      var showSum = S.accounts > 1;
+      sum.hidden = !showSum;
+      if (showSum) {
+        sum.innerHTML = '<span class="hl-tdsum-k">全部 ' + S.accounts + ' 个号合计</span>' +
+          '<span class="hl-tdsum-v got">今日获得 <b>' + (S.anyGot ? ('+' + S.got) : '—') + '</b></span>' +
+          '<span class="hl-tdsum-v">兑换 <b>' + hlMoney(S.cash) + '</b></span>';
+      }
     }
     card.hidden = !!(host && host.hidden);
   }
@@ -947,18 +1035,21 @@
     card.className = 'hl-tdcard';
     card.id = 'hlToday';
     card.innerHTML =
-      '<div class="hl-td">' +
-        '<span class="hl-tdk">今日获得</span>' +
-        '<span class="hl-tdv"><b id="hlTdGot">—</b><small>积分</small></span>' +
+      '<div class="hl-tdr">' +
+        '<div class="hl-td">' +
+          '<span class="hl-tdk">今日获得</span>' +
+          '<span class="hl-tdv"><b id="hlTdGot">—</b><small>积分</small></span>' +
+        '</div>' +
+        '<div class="hl-td">' +
+          '<span class="hl-tdk">今日兑换</span>' +
+          '<span class="hl-tdv"><b id="hlTdCash">¥0.00</b><small>余额</small></span>' +
+        '</div>' +
+        '<div class="hl-td">' +
+          '<span class="hl-tdk">还能领</span>' +
+          '<span class="hl-tdv"><b id="hlTdLeft">—</b><small>积分</small></span>' +
+        '</div>' +
       '</div>' +
-      '<div class="hl-td">' +
-        '<span class="hl-tdk">今日兑换</span>' +
-        '<span class="hl-tdv"><b id="hlTdCash">¥0.00</b><small>余额</small></span>' +
-      '</div>' +
-      '<div class="hl-td">' +
-        '<span class="hl-tdk">还能领</span>' +
-        '<span class="hl-tdv"><b id="hlTdLeft">—</b><small>积分</small></span>' +
-      '</div>';
+      '<div class="hl-tdsum" id="hlTdSum" hidden></div>';
     /* 放进积分卡内部（紧跟「积分 / 累计 / 可兑」那一行）：
        放卡片外面的话，它会被「积分任务」那一整块推到屏幕外，
        可这两个数说的就是上面那三个数今天动了多少。 */
@@ -977,7 +1068,7 @@
     };
   }
 
-  /* 兑换成功就记一笔：这是真的从积分变成余额，两个数都得跟着动 */
+  /* 兑换成功就记一笔：只记到当前账号头上，再重画（含合计） */
   var _exSend = window.wtExSend;
   if (typeof _exSend === 'function') {
     window.wtExSend = function (total, w, cb) {
@@ -985,9 +1076,11 @@
       if (p && typeof p.then === 'function') {
         p.then(function (r) {
           if (!r || !r.done) return;
-          var t = hlTodayState();
-          t.cash = Math.round((t.cash + (Number(total) || 0) / 1000) * 100) / 100;
-          hlSaveToday();
+          if (hlTodayKey() !== '_') {
+            var t = hlTodayRec();
+            t.cash = Math.round((t.cash + (Number(total) || 0) / 1000) * 100) / 100;
+            hlTodaySave();
+          }
           hlTodayPaint();
         }, function () { });
       }

@@ -277,6 +277,18 @@
   color: var(--sub);
   overflow: hidden; white-space: normal; line-height: 1.35;
 }
+/* 批量结果底部：全部账号今日合计 */
+.hl-bsum {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px;
+  margin-top: 9px; padding-top: 8px;
+  border-top: .5px dashed var(--line);
+  font-size: calc(11.5px * var(--fs-k, 1)); color: var(--sub);
+  line-height: 1.4;
+}
+.hl-bsum-k { flex: 1 1 auto; min-width: 0; }
+.hl-bsum-v { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hl-bsum-v b { color: var(--text); font-weight: 600; }
+.hl-bsum-v.got b { color: var(--accent); }
 @keyframes hlpulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 
 @media (max-width: 350px) {
@@ -329,10 +341,23 @@
    放在「积分 / 累计 / 可兑」下面一条细线之后，不再是独立卡片：
    独立卡会被「积分任务」整块推到屏幕外，而这两个数说的就是上面那几个数。 */
 .hl-tdcard {
-  display: flex; align-items: stretch;
+  display: flex; flex-direction: column;
   margin: 9px 0 2px; padding: 11px 0 2px;
   border-top: .5px solid var(--line);
 }
+.hl-tdr { display: flex; align-items: stretch; }
+/* 多账号合计：单独一行小字，不抢上面三个本号数字的位置 */
+.hl-tdsum {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+  margin-top: 10px; padding-top: 8px;
+  border-top: .5px dashed var(--line);
+  font-size: calc(11.5px * var(--fs-k, 1)); color: var(--sub);
+  line-height: 1.4;
+}
+.hl-tdsum-k { flex: 1 1 auto; min-width: 0; }
+.hl-tdsum-v { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hl-tdsum-v b { color: var(--text); font-weight: 600; }
+.hl-tdsum-v.got b { color: var(--accent); }
 .hl-td { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .hl-td + .hl-td { border-left: .5px solid var(--line); padding-left: 12px; }
 .hl-tdk { font-size: calc(11.5px * var(--fs-k, 1)); color: var(--sub); white-space: nowrap; }

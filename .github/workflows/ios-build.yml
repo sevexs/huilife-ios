@@ -44,8 +44,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            MARKETING_VERSION=1.2.7 \
-            CURRENT_PROJECT_VERSION=12 \
+            MARKETING_VERSION=1.2.8 \
+            CURRENT_PROJECT_VERSION=13 \
             build 2>&1 | tee build.log | tail -80
 
       - name: Package IPA
@@ -61,25 +61,25 @@ jobs:
           GOT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
           GOTB=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
           echo "包内版本：$GOT（build $GOTB）"
-          if [ "$GOT" != "1.2.7" ] || [ "$GOTB" != "12" ]; then
-            echo "版本对不上（期望 1.2.7 / 12）"
+          if [ "$GOT" != "1.2.8" ] || [ "$GOTB" != "13" ]; then
+            echo "版本对不上（期望 1.2.8 / 13）"
             exit 1
           fi
-          rm -rf Payload "Huilife-1.2.7.ipa"
+          rm -rf Payload "Huilife-1.2.8.ipa"
           mkdir -p Payload
           cp -R "$APP" Payload/
-          zip -qry "Huilife-1.2.7.ipa" Payload
+          zip -qry "Huilife-1.2.8.ipa" Payload
           rm -rf Payload
-          ls -lh "Huilife-1.2.7.ipa"
-          shasum -a 256 "Huilife-1.2.7.ipa"
+          ls -lh "Huilife-1.2.8.ipa"
+          shasum -a 256 "Huilife-1.2.8.ipa"
 
       - name: Upload IPA
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Huilife-1.2.7-unsigned
+          name: Huilife-1.2.8-unsigned
           path: |
-            app/Huilife-1.2.7.ipa
+            app/Huilife-1.2.8.ipa
             app/build.log
           if-no-files-found: warn
           retention-days: 14

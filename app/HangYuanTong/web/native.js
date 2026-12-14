@@ -4571,16 +4571,31 @@
    *  三种实测写法：25-26-2 / 26年秋 / 2026.9。
    *  ⚠️ 和 chaoxing.py 的 course_term 逐条对齐 —— 认不出就必须返回 null，
    *  绝不当成「不是本学期」，那是把不知道说成知道。 */
+  /** 匹配「前面不是数字」的写法，但**不用 lookbehind**。
+   *  🔴 iOS 15 / 16.0–16.3 的 WebKit 不支持 `(?<!…)`，写在字面量里会让
+   *     **整个 native.js 解析失败**，window.NativeApi 不存在 ⇒ app.js 退回
+   *     「网页版」去 fetch 相对路径，表现就是「校园数据没读上来」「没取到图形验证码」。 */
+  function cxExecNoLeadDigit(re, s) {
+    re = new RegExp(re.source, 'g' + (re.ignoreCase ? 'i' : '') + (re.multiline ? 'm' : ''));
+    var m;
+    while ((m = re.exec(s))) {
+      var i = m.index;
+      if (i === 0 || !/\d/.test(s.charAt(i - 1))) return m;
+      re.lastIndex = i + 1;
+    }
+    return null;
+  }
+
   function cxCourseTerm(text) {
     var s = String(text == null ? '' : text);
-    var m = /(?<!\d)(?:20)?(\d{2})\s*[-–—]\s*(?:20)?(\d{2})\s*[-–—]\s*([12])(?!\d)/.exec(s);
+    var m = cxExecNoLeadDigit(/(?:20)?(\d{2})\s*[-–—]\s*(?:20)?(\d{2})\s*[-–—]\s*([12])(?!\d)/, s);
     if (m) return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)];
-    m = /(?<!\d)(?:20)?(\d{2})\s*(?:级|年)?\s*([春秋])/.exec(s);
+    m = cxExecNoLeadDigit(/(?:20)?(\d{2})\s*(?:级|年)?\s*([春秋])/, s);
     if (m) {
       var y = parseInt(m[1], 10);
       return [y, (y + 1) % 100, m[2] === '秋' ? 1 : 2];
     }
-    m = /(?<!\d)(20\d{2})\.(\d{1,2})(?!\d)/.exec(s);
+    m = cxExecNoLeadDigit(/(20\d{2})\.(\d{1,2})(?!\d)/, s);
     if (m) {
       var yy = parseInt(m[1], 10), mo = parseInt(m[2], 10);
       var kk = (mo >= 8 && mo <= 12) ? 1 : 2;

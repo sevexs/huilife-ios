@@ -4,7 +4,7 @@
 WebView 壳 + 原生 Swift 扩展，提供多账号管理、一键做积分任务、今日积分 / 饮水统计，
 以及 **Siri / 快捷指令免打开 App 接水**（App Intents）。
 
-- 版本：**1.2.7**（build 12）
+- 版本：**1.2.8**（build 13）
 - Bundle ID：`com.hobson.huilife`
 - 最低系统：iOS 15.0（App Intents / Siri 快捷指令需要 iOS 16+）
 - 形态：未签名 IPA，自行用 SideStore / Sideloadly / AltStore 签名安装
@@ -51,6 +51,7 @@ WebView 壳 + 原生 Swift 扩展，提供多账号管理、一键做积分任�
 
 ## 版本历史
 
+- **1.2.8**：修复 iOS 15 / 16.0–16.3 上 native.js 正则语法不兼容导致「校园数据没读上来」「没取到图形验证码」（NativeApi 未加载）的问题
 - **1.2.7**：快捷指令 / Siri 免开 App 接水；`huilife://` URL Scheme；记住上次接水设备
 - **1.2.6**：饮水卡第三列「今日充值」改为「今日用水」（有真实毫升数用真数，否则按 ¥0.32/升估算并带 `≈`）
 - **1.2.5**：饮水余额、充值、消费记录合并为一张卡；新增「今日消费 / 今日接水 / 今日用水」三列；消费记录显示「今天 N 笔」并可看明细
@@ -117,7 +118,7 @@ WebView 壳 + 原生 Swift 扩展，提供多账号管理、一键做积分任�
 
 推送到 `main`（或手动触发 workflow）后，`.github/workflows/ios-build.yml` 会在
 `macos-15` runner 上用 XcodeGen + xcodebuild 编译出未签名 IPA，
-在 Actions 页面的 Artifacts 里下载 `Huilife-1.2.7-unsigned`。
+在 Actions 页面的 Artifacts 里下载 `Huilife-1.2.8-unsigned`。
 
 ### B. 本地 Mac
 
@@ -140,8 +141,8 @@ xcodebuild -project HangYuanTong.xcodeproj -scheme HangYuanTong \
   -configuration Release -sdk iphoneos -derivedDataPath build \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
 APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
-rm -rf Payload Huilife-1.2.7.ipa && mkdir Payload && cp -R "$APP" Payload/
-zip -qry Huilife-1.2.7.ipa Payload && rm -rf Payload
+rm -rf Payload Huilife-1.2.8.ipa && mkdir Payload && cp -R "$APP" Payload/
+zip -qry Huilife-1.2.8.ipa Payload && rm -rf Payload
 ```
 
 ### C. Codemagic

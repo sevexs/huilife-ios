@@ -1,66 +1,127 @@
-# 慧生活 1.2.7 · 可编译工程（带快捷指令）
+# 慧生活 iOS（独立版）
 
-基于仓库 `ios/` 的 Swift 壳（0.61.0），网页层用慧生活 1.2.7（0.61.1 + 之前所有补丁），
-加上了 **快捷指令**：可以做到**不打开 App 直接接水 / 停止接水**。
+从开源项目「航院通」里拆出来的**慧生活798 饮水 + 积分**独立 iOS 包。
+WebView 壳 + 原生 Swift 扩展，提供多账号管理、一键做积分任务、今日积分 / 饮水统计，
+以及 **Siri / 快捷指令免打开 App 接水**（App Intents）。
 
-## 一、快捷指令怎么用
+- 版本：**1.2.7**（build 12）
+- Bundle ID：`com.hobson.huilife`
+- 最低系统：iOS 15.0（App Intents / Siri 快捷指令需要 iOS 16+）
+- 形态：未签名 IPA，自行用 SideStore / Sideloadly / AltStore 签名安装
 
-安装后打开「快捷指令」App，搜「慧生活」或「接水」，会出现两个动作：
+> 非官方项目：与慧生活798（长沙云多啦）官方、郑州航空工业管理学院均无关。
+> 接水会真实出水扣费，积分任务会操作你的账号（存在平台风控风险），仅供学习交流，风险自负。
 
-| 动作 | 行为 |
-|---|---|
-| **开始接水** | 后台请求 `/dev/start`，**不打开 App**。默认接上次用的那台；没有记录时用设备列表第一台 |
-| **停止接水** | 后台请求 `/dev/end`，停上次接水的那台 |
+---
 
-触发方式：快捷指令里搜到直接加；也可以绑到「轻点背面」、主屏幕小组件、Siri（说「用慧生活接水」）或自动化。
+## 功能
 
-前提：
+**饮水**
 
-- 系统 iOS 16 及以上（App Intents）。
-- 先在 App 里登录过饮水账号（登录态在钥匙串里，后台直接读）。
-- 建议先手动接一次水，让它记住设备；用快捷指令接成功后也会记。
-- 快捷指令后台接水后，再打开 App 会看到那台设备显示「**停止**」（网页启动时从原生同步会话）。
-- iOS 15 及以下没有 App Intents；保留了 URL Scheme 作为备用（会打开 App 再执行）：
+- 饮水余额、充值入口、接水 / 停止（与原版一致，会真实扣费）
+- 今日消费 / 今日接水 / 今日用水 三列统计（用水量无真数时按 ¥0.32/升估算，带 `≈`）
+- 消费记录：今日笔数 + 每笔明细（含充值与历史账单）
+- 我的饮水机：添加、扫码、隐藏
+
+**积分**
+
+- 积分 / 累计 / 可兑
+- 今日获得 / 今日兑换 / 还能领
+- 一键完成每日积分任务，做完自动兑换成余额
+- 任务间隔可选 30 / 15 / 8 秒
+
+**多账号**
+
+- 多个饮水 / 积分账号登录、一键切换、改名、删除
+- 账号管理开关勾选参与任务，支持全选 / 全不选
+- 「全部做」按账号顺序逐个执行，可随时停下
+- 长按拖动调整账号顺序，顺序同时决定任务执行顺序
+
+**快捷指令 / Siri（1.2.7 新增）**
+
+- 快捷指令动作：**开始接水**、**停止接水**（不打开 App 直接请求）
+- App 内置 Siri 短语：「用慧生活接水」「慧生活开始接水」「慧生活停水」
+- URL Scheme（iOS 15 备用，会打开 App）：
   - `huilife://water/start`
   - `huilife://water/start?did=设备编号`
   - `huilife://water/stop`
+- 自动记住上次接水的设备；后台接水后再打开 App 会同步显示「停止」
 
-## 二、改动的文件
+---
 
-| 文件 | 改动 |
+## 来源与借鉴
+
+本项目**不是从零写的**，大量代码与协议细节来自以下项目与资料，在此说明并致谢：
+
+| 来源 | 借鉴了什么 |
 |---|---|
-| `HangYuanTong/QuickWater.swift` | **新增**。`WaterQuick`（读钥匙串账号册 → 直接发接水/停止请求，含 91→21 通道回退与错误文案）+ 两个 App Intent + `AppShortcutsProvider`（快捷指令里的短语、标题、图标） |
-| `HangYuanTong/SceneDelegate.swift` | 接住系统送来的 `huilife://` 链接（冷启动 `connectionOptions` + 前台 `openURLContexts`），转给 `WebViewController` |
-| `HangYuanTong/WebViewController.swift` | 新增 `handleDeepLink()`：页面 `didFinish` 后调 `window.hlDeepLink(动作, 设备号)`，脚本未就位时每 0.4 秒重试（最多 25 次） |
-| `HangYuanTong/Bridge.swift` | 新增 `saveLastDid / loadLastDid / saveLive / clearLive / loadLive`（UserDefaults，网页与快捷指令共用「上次设备 / 正在接水」） |
-| `HangYuanTong/Shim.swift` | 上面 5 个方法的 JS 桥接 |
-| `HangYuanTong/Info.plist` | 加 `CFBundleURLTypes`（scheme `huilife`）；显示名改「慧生活」 |
-| `app/project.yml` | Bundle ID `com.hobson.huilife`、版本 1.2.7 (build 12) |
-| `HangYuanTong/Assets.xcassets/AppIcon.appiconset`、根目录 `AppIcon60x60@*.png` | 换成慧生活图标 |
-| `HangYuanTong/web/` | 慧生活 1.2.7 网页层（`huilife.js` 新增 `hlDeepLink`、上次设备、接水会话与原生同步） |
+| [航院通](https://cnb.cool/Hobson2233/hangyuantong)（MIT，Copyright © 2026 Hobson） | **上游项目**。`app/HangYuanTong/` 的 iOS WebView 壳（`AppDelegate`、`SceneDelegate`、`WebViewController`、`Bridge`、`Shim`、`Net`、`CredStore`、`CookieJar`、`LocalStore`、`CxCrypto` 等）与 `web/` 基础网页层（`app.js`、`native.js`、`app.css`、`index.html`）均来自这里；慧生活的界面入口与业务逻辑也是从它里面拆出来的。原项目以 MIT 许可开源，本仓库保留其版权声明（见 [LICENSE](LICENSE)）。 |
+| 航院通 `web/native.js` 的 `WATER` 实现 | 慧生活798 饮水接口的路径、参数与错误码（`/dev/start`、`/dev/end`、`/ui/app/master`、`ptype` 通道回退等）。本项目 `QuickWater.swift` 的原生直连请求与它保持字段一致。这些接口行为来自上游项目对慧生活798 公开客户端的整理，本项目不含任何服务端。 |
+| [Apple App Intents 文档](https://developer.apple.com/documentation/appintents) | `QuickWater.swift` 中 `StartWaterIntent` / `StopWaterIntent`、`AppShortcutsProvider`、`AppShortcut`、`openAppWhenRun = false` 等写法参照官方文档与示例。 |
+| Apple `UIScene` / URL Scheme 文档 | `SceneDelegate` 处理冷启动 `connectionOptions` 与前台 `openURLContexts` 的 `huilife://` 深链。 |
+| 慧生活798 官方 App（长沙云多啦） | 只作为界面与接口行为的对照参考；图标、名称等权利归其所有，本项目与官方无关。 |
+| [jsQR](https://github.com/cozmo/jsQR)（Apache-2.0）、[qrcode.js](https://github.com/davidshimjs/qrcodejs)（MIT） | `web/jsqr.js`（扫码，许可证见 `web/jsqr-LICENSE.txt`）、`web/qrcode.js`，随上游项目一同引入。 |
+| [XcodeGen](https://github.com/yonaskolb/XcodeGen)、[Codemagic](https://codemagic.io)、GitHub Actions | `project.yml` 生成 Xcode 工程；`codemagic.yaml` 与 `.github/workflows/ios-build.yml` 提供云构建未签名 IPA 的配置。 |
 
-`changes.patch` 是**不含网页与图标**的文本补丁（对照仓库原 `ios/app`），方便核对改动。
+**本项目在 1.2.0 – 1.2.7 之间新增 / 修改的内容**（相对上游航院通）：
 
-## 三、怎么编译（二选一）
+- 只保留慧生活相关功能入口，隐藏其余校园模块（代码保留）
+- 账号管理：开关勾选、全选 / 全不选、拖动排序、任务间隔、批量执行与中途停止
+- 今日积分卡（今日获得 / 今日兑换 / 还能领）
+- 饮水卡合并（余额 + 充值 + 今日消费 / 今日接水 / 今日用水 + 消费记录明细）
+- 清理上游移植残留的学习通 / 后台运行无效入口
+- App Intents 快捷指令、Siri 短语、`huilife://` URL Scheme、上次设备记忆
 
-### A. 有 Mac（推荐）
+---
+
+## 目录结构
+
+```
+.
+├── app/
+│   ├── project.yml                  # XcodeGen 工程定义
+│   └── HangYuanTong/
+│       ├── AppDelegate.swift / SceneDelegate.swift
+│       ├── WebViewController.swift / WebPageViewController.swift
+│       ├── QuickWater.swift         # 新增：App Intents + 原生直连接水 / 停止
+│       ├── Bridge.swift / Shim.swift
+│       ├── CredStore.swift / CookieJar.swift / LocalStore.swift / Net.swift / CxCrypto.swift
+│       ├── Info.plist               # 含 CFBundleURLTypes（huilife）
+│       ├── Assets.xcassets / AppIcon*.png
+│       └── web/                     # 网页层（app.js、native.js、huilife.js、huilife.css…）
+├── .github/workflows/ios-build.yml  # GitHub Actions 云构建（macOS runner）
+├── codemagic.yaml                   # Codemagic 云构建配置
+├── changes.patch                    # 相对上游 iOS 工程的文本改动补丁（不含网页与图标）
+├── README.md
+└── LICENSE
+```
+
+---
+
+## 编译
+
+### A. GitHub Actions（推荐，自动）
+
+推送到 `main`（或手动触发 workflow）后，`.github/workflows/ios-build.yml` 会在
+`macos-15` runner 上用 XcodeGen + xcodebuild 编译出未签名 IPA，
+在 Actions 页面的 Artifacts 里下载 `Huilife-1.2.7-unsigned`。
+
+### B. 本地 Mac
 
 ```bash
-brew install xcodegen          # 没装过才需要
-cd huilife-ios/app
+brew install xcodegen
+cd app
 xcodegen generate
 open HangYuanTong.xcodeproj
 ```
 
-1. Xcode 里选 `HangYuanTong` target → Signing & Capabilities → Team 选自己的 Apple ID（免费账号即可）。
-2. Bundle Identifier 如果不想用 `com.hobson.huilife`（或与你已装的 1.2.6 不同），改成唯一的值，例如 `com.你的名字.huilife`。
-3. 手机连电脑 → 选设备 → Run。首次安装要在手机「设置 → 通用 → VPN 与设备管理」里信任开发者。
-4. 免费账号 7 天后失效：重跑一次，或改用 SideStore 续签（见下）。
+Xcode 里选 `HangYuanTong` target → Signing & Capabilities → Team 选自己的 Apple ID，
+连上手机 Run。首次安装需在「设置 → 通用 → VPN 与设备管理」信任开发者。
 
-要出**未签名 ipa** 给 SideStore / Sideloadly 用：
+出未签名 IPA：
 
 ```bash
-cd huilife-ios/app
+cd app
 xcodegen generate
 xcodebuild -project HangYuanTong.xcodeproj -scheme HangYuanTong \
   -configuration Release -sdk iphoneos -derivedDataPath build \
@@ -70,29 +131,30 @@ rm -rf Payload Huilife-1.2.7.ipa && mkdir Payload && cp -R "$APP" Payload/
 zip -qry Huilife-1.2.7.ipa Payload && rm -rf Payload
 ```
 
-### B. 没有 Mac：Codemagic 云构建
+### C. Codemagic
 
-1. 把整个 `huilife-ios/` 文件夹推到任一 Git 仓库（极狐 / GitHub 私有都可以）。
-2. 用 Codemagic 注册（免费个人 500 分钟/月）→ Add application → 选这个仓库。
-3. 根目录已带 `codemagic.yaml`，直接 Start new build。
-4. 构建完成后在 Artifacts 下载 `Huilife-1.2.7.ipa`（未签名）。
-5. 用 SideStore / Sideloadly / AltStore 以自己的 Apple ID 签名安装。
+把仓库连到 Codemagic，选 `huilife-unsigned` workflow，根目录已带 `codemagic.yaml`。
 
-## 四、副本（慧生活 2 / 3）怎么改
+---
 
-复制一份工程，改两处：
+## 快捷指令怎么用
 
-- `app/project.yml`：`PRODUCT_BUNDLE_IDENTIFIER: com.hobson.huilife2`
-- `app/HangYuanTong/Info.plist`：`CFBundleDisplayName` 改成「慧生活 2」；
-  `CFBundleURLTypes` 里的 scheme 改成 `huilife2`（同一台手机两个 App 共用一个 scheme，系统会随机给其中一个）
-- 图标如果要角标：把 `icon-b2.png` 按 `AppIcon.appiconset/Contents.json` 的尺寸缩一遍替换（可选）
+1. 先在 App 里登录饮水账号，并手动接一次水（让它记住设备）。
+2. 打开「快捷指令」App，搜「慧生活」或「接水」，添加 **开始接水** / **停止接水**。
+3. 也可直接对 Siri 说「用慧生活接水」「慧生活停水」（iOS 16+）。
+4. 自建快捷指令也可以绑语音：在 iOS 16.5 里，如果「添加到 Siri」入口被隐藏，可直接把快捷指令改成不易冲突的名字（如「帮我接水」），然后说「嘿 Siri，帮我接水」。
 
-## 五、没在这边验证的部分
+> 后台执行受系统调度：锁屏时也能跑（钥匙串 AfterFirstUnlock），低电量模式或后台被禁用时可能延迟。
 
-- 这边是 Linux 沙箱，**没有 Xcode**：Swift 编译、真机安装、快捷指令实际触发都没跑过。
-  Swift 代码按仓库现有接口（`CredStore`、`UserDefaults`、`URLSession`）编写并逐行核对过。
-  编出来后建议先跑一次「开始接水」，看是否返回「已经启动了，接完记得停止」。
-- AppIntent 走原生直连接口（不经过网页），协议字段与 `native.js` 的 `WATER.start / end` 一致；
-  平台若改接口，`QuickWater.swift` 与 `native.js` 要一起改。
-- 后台执行受系统调度：锁屏时也能跑（钥匙串是 AfterFirstUnlock），但系统给的后台时间有限；
-  单个请求通常 1–2 秒，够用。系统如果低电量模式或后台刷新被关，可能延迟或失败。
+---
+
+## 安装提醒
+
+IPA 未签名，需用 SideStore / Sideloadly / AltStore 等以自己的 Apple ID 重签：
+免费证书 7 天有效，到期重签不会丢数据；卸载重装会清掉本机登录态。
+
+---
+
+## 许可证
+
+[MIT](LICENSE)。上游航院通的版权声明（Copyright © 2026 Hobson）与本仓库修改部分一并保留。

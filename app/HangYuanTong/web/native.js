@@ -7224,7 +7224,11 @@
   }
 
   async function wReq(method, path, token, body, appType, version) {
-    var at = appType || WATER.T_DEVICE;
+    // 🔴 3.1.11 起服务端把最低版本抬到 3.1.11：旧的小程序通道（1,5）带的
+    //    VersionCode 2.0.178 / 2.0.83 会被直接回「版本过低，请更新APP版本」。
+    //    这里统一兜底成 App 通道（1,1 + 3.1.11），任何调用点漏改都不会再发旧头。
+    var at = WATER.T_DEVICE;
+    var ver = WATER.V_DEVICE;
     var headers = {
       'User-Agent': WATER.UA,
       'Accept': 'application/json, text/plain, */*',
@@ -7234,8 +7238,7 @@
       'Content-Type': 'application/json',
       'ApplicationType': at,
       // 原版每个请求都带 VersionCode，服务端按它决定返回哪套结构。
-      'VersionCode': version || (at === WATER.T_DEVICE
-        ? WATER.V_DEVICE : WATER.V_ACCOUNT)
+      'VersionCode': ver
     };
     if (token) headers['Authorization'] = token;
 
@@ -7256,15 +7259,19 @@
     try { js = JSON.parse(r.body); } catch (e) {
       throw wErr('饮水服务可能在维护，请稍后再试', 'data');
     }
-    // 设备路顺手校准时差（签名要用，见 WATER.srvOffsetMs）。积分路不碰。
-    //
-    // 🔴 `date` 的单位要看清楚（2026-11-08 查出来的）：原生层给的是
-    //    `HttpURLConnection.getDate()`，它返回的**已经是毫秒**，不是秒。
-    //    这里原来写死 `r.date * 1000`，于是时差被算成 ~1.7e15 毫秒，
-    //    时间桶跟着飞掉 ⇒ 设备路每个签名都「验签失败」。
-    //    老壳（没有 req2 那批）万一给的是秒，就按量级判断补一次 —— 1e11 毫秒
-    //    是 1973 年，秒级的数永远小于它，两种都能认。
-    if (at === WATER.T_DEVICE && r && r.date > 0) {
+    // 校准时差（签名要用，见 WATER.srvOffsetMs）。
+    // 🔴 官方客户端不用 HTTP Date，而是拿**响应 JSON 里的 `time`**（BaseReq.time，
+    //    毫秒）校准：BaseTaskFragment 收到任务数据后调 `u.a(baseReq.getTime())`，
+    //    记下当时的本机时间 p 和服务器时间 y，签名桶用 `(now - p) + y`。
+    //    iOS 的网络层（Net.swift）回给 JS 的 Result 只有 status/body/url，**没有
+    //    date 字段** ⇒ 以前这里在 iOS 上永远不校准，手机时间差十几秒就掉出 30 秒桶。
+    //    优先认 js.time（iOS/安卓都有），没有时再退回老的 r.date。
+    if (js && Number(js.time) > 0) {
+      var stime = Number(js.time);
+      if (stime < 1e11) stime *= 1000;      // 秒级兜底
+      var soff = stime - Date.now();
+      if (Math.abs(soff) < 30 * 86400000) WATER.srvOffsetMs = soff;
+    } else if (r && r.date > 0) {
       var dms = Number(r.date) || 0;
       if (dms > 0 && dms < 1e11) dms *= 1000;
       var off = dms - Date.now();
@@ -7293,8 +7300,10 @@
     // 平台原话「请升级最新版应用」/「版本过低，请更新APP版本」—— 照抄显示，
     // 用户会以为**我们**这个 App 该更新。说清是慧生活那边的版本校验拒绝的。
     if (/版本过低|升级/.test(msg) && /应用|APP|版本/i.test(msg)) {
-      throw wErr('慧生活不认当前客户端版本（' + msg + '）；'
-                 + '这段时间接水、积分先用官方「慧生活798」App', 'client', code);
+      throw wErr('慧生活拒绝了这个版本（' + msg + '）。'
+                 + '若 App 已是最新版，请到「账号管理」退出该账号后重新登录一次'
+                 + '（升级前留下的旧登录凭据会被判版本过低）；'
+                 + '还不行就先用官方「慧生活798」App', 'client', code);
     }
     throw wErr(msg || '操作没成功', 'biz', code);
   }
@@ -7567,17 +7576,17 @@
     return a.token;
   }
 
-  /** 积分类接口用哪个账号。3.1.10 起两条登录都走 App 通道（1,1），积分接口
-   *  也用 App token：
-   *    · 有设备账号 → 用设备 token（useApp:true）
-   *    · 只有积分账号 → 3.1.10 登录的（app:1）走 App 通道；旧版留下的小程序
-   *      token（没有 app 标记）仍按 1,5 走，免得老账号升级后直接不可用。
-   *  返回 {token, useApp}。**和 bridge.py 的 water_score_lane 对应**。 */
+  /** 积分类接口用哪个账号。3.1.9 起旧的小程序通道（1,5 / VersionCode 2.0.178）
+   *  已经被服务端一律判「版本过低，请更新APP版本」，所以**所有慧生活请求都只能
+   *  走 App 通道（1,1 / 3.1.11）**——即使账号是旧版登录留下的也照走：
+   *  旧 1,5 凭据在 App 通道下会被回「登录状态已过期」，用户重登一次就好；
+   *  继续拿 2.0.178 去发只会得到一句误导人的「版本过低」。
+   *  优先设备账号，没有就用积分账号。返回 {token, useApp, kind}。 */
   function wScoreLane(st) {
     var d = wAcct(st, 'device');
-    if (d) return { token: d.token, useApp: true };
+    if (d) return { token: d.token, useApp: true, kind: 'device' };
     var s = wAcct(st, 'score');
-    if (s) return { token: s.token, useApp: (s.app === 1) };
+    if (s) return { token: s.token, useApp: true, kind: 'score' };
     throw wErr('还没登录', 'auth');
   }
 
@@ -8815,8 +8824,10 @@
           }
           var raw = String((js && js.msg) || '');
           var e2 = (/版本过低|升级/.test(raw) && /应用|APP|版本/i.test(raw))
-            ? wErr('慧生活不认当前客户端版本（' + raw + '）；'
-                   + '这段时间先用官方「慧生活798」App', 'client', code)
+            ? wErr('慧生活拒绝了这次启动（' + raw + '）。'
+                   + '请到「账号管理」退出该账号后重新登录一次'
+                   + '（升级前留下的旧登录凭据会被判版本过低）；'
+                   + '还不行就先用官方「慧生活798」App', 'client', code)
             : wErr(raw || ('启动失败（code=' + code + '）'), 'biz', code);
           e2.tried = tried.join(',');
           throw e2;
@@ -9251,9 +9262,11 @@
       }
       var dev = wAcct(st, 'device'), sco = wAcct(st, 'score');
       var lanes = {}, errs = {}, items = [], skipped = 0, daily = null;
-      // 顺序：积分平台在前（原版 merge 也是先 main 后 app，同 refId 以 main 为准）
+      // 两条通道现在都是 App 通道（1,1 / 3.1.11）：旧 1,5 通道已被服务端判
+      // 「版本过低」。以前这里把 score 写死 useApp:false 就是用户看到
+      // 「观看视频，领取积分」报「版本过低」的直接原因之一。
       var plan = [
-        { lane: 'score', tok: sco ? sco.token : null, useApp: false },
+        { lane: 'score', tok: sco ? sco.token : null, useApp: true },
         { lane: 'device', tok: dev ? dev.token : null, useApp: true }
       ];
       for (var i = 0; i < plan.length; i++) {
@@ -9313,48 +9326,44 @@
       var st = wLoad();
       var adid = String(adId || '').trim();
       if (!adid) throw wErr('这个任务做不了，平台没给必要的信息', 'biz');
-      var lane, useApp;
-      if (platform === 'device') {
-        lane = { token: wDev(st), useApp: true };
-        useApp = true;
-      } else {
-        // 🔴 用 `lane.useApp`，别写死 false：wScoreLane 在没登积分账号时会
-        //    退回设备 token 并把 useApp 置 true。写死 false 就是
-        //    「设备 token 配积分盐 + 1,5 头」⇒ 服务端按无效 token 拒掉。
-        //    signIn 一直是跟着回退走的，这里原来跟它不一致。
-        lane = wScoreLane(st);
-        useApp = lane.useApp;
-      }
-      var acct = wAcct(st, useApp ? 'device' : 'score') || wAcct(st, 'device') || {};
-      // 🔴 签名用的是 uid 后 8 位。登录没带回 uid 时，拿空编号去签，服务端一律
-      //    回「验签失败」—— 界面上看就是「任务一直失败」，重登换网都不变。
-      //    补一次账户信息，补到就存回本机（和 water.py / bridge.py 同一套）。
+      // 只有 App 通道了（旧 1,5 通道会被判版本过低）。
+      var lane = (platform === 'device')
+        ? { token: wDev(st), useApp: true, kind: 'device' }
+        : wScoreLane(st);
+      // 签名用的是**这条凭据对应账号**的 uid 后 8 位。
+      var acct = wAcct(st, lane.kind || 'device') || {};
       var uid = String(acct.uid || '');
       if (!uid) {
-        var g = await wEnsureUid(lane.token, useApp, uid);
+        var g = await wEnsureUid(lane.token, true, uid);
         if (!g.uid) {
           throw wErr('没取到账号编号（' + g.why + '），无法计算签名；'
                      + '请到「我的」重新登录慧生活', 'data');
         }
         uid = g.uid;
-        var lk = useApp ? 'device' : 'score';
+        var lk = lane.kind || (platform === 'device' ? 'device' : 'score');
         if (st[lk]) { st[lk].uid = uid; wSave(st); }
       }
-      // 3.1.10 App 通道改用 BLAKE3（wSignScore310）；旧小程序分支保留 MD5。
-      var sig = useApp
-        ? wSignScore310(adid, lane.token, uid, Date.now() + (WATER.srvOffsetMs || 0))
-        : wSignScore(adid, lane.token, uid, false);
+      var sig = wSignScore310(adid, lane.token, uid,
+                              Date.now() + (WATER.srvOffsetMs || 0));
       if (!sig) throw wErr('无法计算签名（账号编号或时间缺失）', 'sign');
-      var q = '?sign=' + encodeURIComponent(sig);
-      if (useApp) q += '&s=1';
+      var q = '?sign=' + encodeURIComponent(sig) + '&s=1';
+      // 官方 3.1.11 的 AddScoreParm 按任务类型传 addScoreType（TaskType）：
+      // 观看视频=2(WATCH_AD)、全屏广告=4(FULL_AD, refId=popsreen)、
+      // HZML_NOV=5、淘宝闪购=6。以前这里写死「非 1705776998 一律 4」，
+      // 观看视频任务被报成全屏广告类型，服务端可能直接判任务类型不对。
+      var ADD_TYPE = {
+        '1705776998': 2,   // TASK_EXCITED_VIDEO / WATCH_AD
+        'popsreen': 4,     // TASK_FULL_AD
+        'hzmlnov': 5,      // HZML_NOV
+        'linkshangou': 6   // TAOBAO_SHANGOU
+      };
       var body = { adId: adid, type: 101 };
-      if (useApp && addScore != null && isFinite(addScore)) {
+      if (addScore != null && isFinite(addScore)) {
         body.addScore = Number(addScore);
-        body.addScoreType = (adid === WATER.SIGN_AD_ID) ? 2 : 4;
+        body.addScoreType = ADD_TYPE[adid] || 2;
       }
       var js = await wReq('POST', '/acc/score/score-send' + q, lane.token, body,
-                          useApp ? WATER.T_DEVICE : WATER.T_ACCOUNT,
-                          useApp ? WATER.V_DEVICE : WATER.V_SCORE);
+                          WATER.T_DEVICE, WATER.V_DEVICE);
       return wDoneResult(js, '任务');
     },
 
@@ -9371,31 +9380,26 @@
         throw wErr('星期几算错了（' + weekday + '），不敢签', 'data');
       }
       var lane = wScoreLane(st);
-      var useApp = lane.useApp;
-      var acct = wAcct(st, useApp ? 'device' : 'score') || wAcct(st, 'device') || {};
+      var acct = wAcct(st, lane.kind || 'device') || {};
       var uid = String(acct.uid || '');
       if (!uid) {
-        var g = await wEnsureUid(lane.token, useApp, uid);
+        var g = await wEnsureUid(lane.token, true, uid);
         if (!g.uid) {
           throw wErr('没取到账号编号（' + g.why + '），无法计算签名；'
                      + '请到「我的」重新登录慧生活', 'data');
         }
         uid = g.uid;
-        var lk = useApp ? 'device' : 'score';
+        var lk = lane.kind || 'device';
         if (st[lk]) { st[lk].uid = uid; wSave(st); }
       }
-      var sig = useApp
-        ? wSignScore310(adid, lane.token, uid, Date.now() + (WATER.srvOffsetMs || 0))
-        : wSignScore(adid, lane.token, uid, false);
+      var sig = wSignScore310(adid, lane.token, uid,
+                              Date.now() + (WATER.srvOffsetMs || 0));
       if (!sig) throw wErr('无法计算签名（账号编号或时间缺失）', 'sign');
-      var q = '?sign=' + encodeURIComponent(sig);
-      if (useApp) q += '&s=1';
-      var body = useApp
-        ? { weekday: wd, addScore: (wInt(score) || 0), addScoreType: 1, adId: adid }
-        : { weekDay: wd, adId: adid };
+      var q = '?sign=' + encodeURIComponent(sig) + '&s=1';
+      var body = { weekday: wd, addScore: (wInt(score) || 0),
+                   addScoreType: 1, adId: adid };
       var js = await wReq('POST', '/acc/score/score-send' + q, lane.token, body,
-                          useApp ? WATER.T_DEVICE : WATER.T_ACCOUNT,
-                          useApp ? WATER.V_DEVICE : WATER.V_SCORE);
+                          WATER.T_DEVICE, WATER.V_DEVICE);
       return wDoneResult(js, '签到');
     }
   };
@@ -9412,8 +9416,10 @@
     if (/签名|验签|sign/i.test(msg)) throw wErr(WATER.SIGN_MSG, 'sign', code);
     if (/频繁|限流/.test(msg)) throw wErr(msg, 'limit', code);
     if (/版本过低|升级/.test(msg) && /应用|APP|版本/i.test(msg)) {
-      throw wErr('慧生活不认当前客户端版本（' + msg + '）；'
-                 + '这段时间先用官方「慧生活798」App', 'client', code);
+      throw wErr('慧生活拒绝了这次操作（' + msg + '）。'
+                 + '请到「账号管理」退出该账号后重新登录一次'
+                 + '（升级前留下的旧登录凭据会被判版本过低）；'
+                 + '还不行就先用官方「慧生活798」App', 'client', code);
     }
     throw wErr(msg || (what + '没成功'), 'biz', code);
   }

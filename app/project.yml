@@ -33,8 +33,8 @@ targets:
         #    「打 ipa」那步还会从包内读回来核对）。以前兜底写的是 0.1.0/1，
         #    本地 xcodegen + xcodebuild 出来的包版本就是 0.1.0 —— SideStore 认为
         #    没有更新，装上去还是旧版。改版时和 version.json 一起动。
-        MARKETING_VERSION: "1.3.2"
-        CURRENT_PROJECT_VERSION: "17"
+        MARKETING_VERSION: "1.3.3"
+        CURRENT_PROJECT_VERSION: "18"
         # 桌面图标：Assets.xcassets/AppIcon.appiconset（0.56.1 补的，
         # 之前完全没有资产目录 ⇒ ipa 里零 AppIcon，桌面一块空白）。
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

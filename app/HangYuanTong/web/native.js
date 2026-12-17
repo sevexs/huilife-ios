@@ -7080,19 +7080,21 @@
     BASE: 'https://i.ilife798.com/api/v1',
     // 官方客户端的 UA。第三方项目用 "WaterWidget/5.5.0" 也能通，说明服务端
     // 不是硬校验；取官方那个是为了兼容（万一哪天按 UA 分流）。
-    // 🔴 2026-11-08：**必须留在 3.1.9**。11-06 顶到 3.1.10（当时以为平台在挡
-    //    旧客户端），结果真登录直接「验签失败」—— 服务端按这个版本号选一套盐
-    //    来验签，3.1.10 那套盐在加固包里、明文搜不到。3.1.9 配 3.1.9 的盐
-    //    实测 code:0。别再跟着官方发版往上顶。
-    OFFICIAL_VER: '3.1.9',
-    UA: 'Android_ilife798_3.1.9',
+    // 🔴 2026-12-18：平台开始回「版本过低，请更新APP版本」，3.1.9 整套旧协议
+    //    （MD5 盐 + 旧请求头）不再被接受。按社区 life-798 PR #39（fork
+    //    5nahCIvoLaF，2026-12-17）适配到 3.1.10：App 通道 UA / VersionCode
+    //    都换成 3.1.10，登录 / 启停 / 积分上报改 keyed BLAKE3 签名（见 wOctSign）。
+    //    3.1.10 这次不再靠「明文盐」，签名 key 由时间桶 + token 中段 + 端点拼出，
+    //    所以能公开照着实现。3.1.11 若再变，先看社区有没有新 PR。
+    OFFICIAL_VER: '3.1.10',
+    UA: 'Android_ilife798_3.1.10',
     T_ACCOUNT: '1,5',
     T_DEVICE: '1,1',
     // 服务端 API 版本号（**和客户端版本无关**，原版按用途写死不同的值）。
     // 漏了不会报错，只会拿到「另一个版本」的响应 —— 那种错最难查。
     V_ACCOUNT: '2.0.83',
     V_SCORE: '2.0.178',
-    V_DEVICE: '3.1.9',
+    V_DEVICE: '3.1.10',
     // 积分签名的两个盐（2026-10-30 从官方 Release APK 的 dex 里读出来的，
     // 见 water.py 开头那段）。它们不是服务端密钥，是**客户端常量**。
     SALT_APP: 'AbCdEfGhIjKlMnOpQrStUvWxYz12345',
@@ -7288,10 +7290,10 @@
       throw wErr(what === '登录' ? WATER.LOGIN_SIGN_MSG : WATER.SIGN_MSG, 'sign', code);
     }
     if (/频繁|限流/.test(msg)) throw wErr(msg, 'limit', code);
-    // 平台原话「请升级最新版应用」—— 照抄显示，用户会以为**我们**这个 App 该更新。
-    // 说清是慧生活那边的要求，并给出这段时间唯一的办法。
-    if (/升级/.test(msg) && /应用/.test(msg)) {
-      throw wErr('慧生活只认最新版 App，暂时无法接入；'
+    // 平台原话「请升级最新版应用」/「版本过低，请更新APP版本」—— 照抄显示，
+    // 用户会以为**我们**这个 App 该更新。说清是慧生活那边的版本校验拒绝的。
+    if (/版本过低|升级/.test(msg) && /应用|APP|版本/i.test(msg)) {
+      throw wErr('慧生活不认当前客户端版本（' + msg + '）；'
                  + '这段时间接水、积分先用官方「慧生活798」App', 'client', code);
     }
     throw wErr(msg || '操作没成功', 'biz', code);
@@ -7565,14 +7567,17 @@
     return a.token;
   }
 
-  /** 积分类接口用哪个账号。优先积分账号（1,5），没登就退设备账号（1,1）——
-   *  原版也是这个优先级（`useApp = !account.hasToken()`）。
+  /** 积分类接口用哪个账号。3.1.10 起两条登录都走 App 通道（1,1），积分接口
+   *  也用 App token：
+   *    · 有设备账号 → 用设备 token（useApp:true）
+   *    · 只有积分账号 → 3.1.10 登录的（app:1）走 App 通道；旧版留下的小程序
+   *      token（没有 app 标记）仍按 1,5 走，免得老账号升级后直接不可用。
    *  返回 {token, useApp}。**和 bridge.py 的 water_score_lane 对应**。 */
   function wScoreLane(st) {
-    var s = wAcct(st, 'score');
-    if (s) return { token: s.token, useApp: false };
     var d = wAcct(st, 'device');
     if (d) return { token: d.token, useApp: true };
+    var s = wAcct(st, 'score');
+    if (s) return { token: s.token, useApp: (s.app === 1) };
     throw wErr('还没登录', 'auth');
   }
 
@@ -7624,6 +7629,182 @@
                 + (salt || WATER.SALT_APP));
   }
 
+  /* ---------------------------------------------- 3.1.10 协议签名（BLAKE3）
+   *
+   * 2026-12-18 起：登录 / 启停设备 / 积分上报改成 keyed BLAKE3。
+   *   摘要：keyedHash(key32, payload) 的前 16 字节小写 hex
+   *   key ："Ys3yx=j7" + 时间桶(8) + keySource 中段 8 字符 + 端点路径(8)
+   *         · 时间桶 = floor(毫秒 / 30000) * 30，按十进制补足 8 位取后 8 位
+   *         · keySource：登录 = 手机号，设备 / 积分 = token
+   *         · 端点路径：小写只留 a-z0-9，补/取 8 位（"/api/v1/acc/login" → 后8位）
+   *   已用社区 ProtocolSignTest 的 6 组向量逐条对拍通过（login ×3、start、end ×2）。
+   * 🔴 保留 wMd5 / wSignLogin 给 1,5 小程序通道兜底；App 通道一条都不能少签名。
+   * ---------------------------------------------- */
+
+  function wRotr32(x, n) { return ((x >>> n) | (x << (32 - n))) | 0; }
+
+  var W_B3_IV = [0x6a09e667, 0xbb67ae85 | 0, 0x3c6ef372, 0xa54ff53a | 0,
+                 0x510e527f, 0x9b05688c | 0, 0x1f83d9ab, 0x5be0cd19];
+  var W_B3_PERM = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+
+  function wUtf8(s) {
+    var out = [], i, c;
+    for (i = 0; i < s.length; i++) {
+      c = s.charCodeAt(i);
+      if (c < 0x80) {
+        out.push(c);
+      } else if (c < 0x800) {
+        out.push(0xC0 | (c >> 6), 0x80 | (c & 63));
+      } else if (c < 0xD800 || c >= 0xE000) {
+        out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      } else {
+        i++;
+        var c2 = s.charCodeAt(i) || 0;
+        var cp = 0x10000 + (((c & 0x3FF) << 10) | (c2 & 0x3FF));
+        out.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 63),
+                 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      }
+    }
+    return out;
+  }
+
+  function wB3Words(bytes, off, len) {
+    var out = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (var i = 0; i < len; i++) {
+      out[i >> 2] = (out[i >> 2] | ((bytes[off + i] & 255) << (8 * (i & 3)))) | 0;
+    }
+    return out;
+  }
+
+  function wB3Compress(cv, block, counterLo, counterHi, len, flags) {
+    var st = cv.slice(0, 8);
+    st.push(W_B3_IV[0], W_B3_IV[1], W_B3_IV[2], W_B3_IV[3],
+            counterLo | 0, counterHi | 0, len | 0, flags | 0);
+    var m = block.slice();
+    function g(a, b, c, d, x, y) {
+      st[a] = (st[a] + st[b] + x) | 0;
+      st[d] = wRotr32(st[d] ^ st[a], 16);
+      st[c] = (st[c] + st[d]) | 0;
+      st[b] = wRotr32(st[b] ^ st[c], 12);
+      st[a] = (st[a] + st[b] + y) | 0;
+      st[d] = wRotr32(st[d] ^ st[a], 8);
+      st[c] = (st[c] + st[d]) | 0;
+      st[b] = wRotr32(st[b] ^ st[c], 7);
+    }
+    for (var r = 0; r < 7; r++) {
+      g(0, 4, 8, 12, m[0], m[1]); g(1, 5, 9, 13, m[2], m[3]);
+      g(2, 6, 10, 14, m[4], m[5]); g(3, 7, 11, 15, m[6], m[7]);
+      g(0, 5, 10, 15, m[8], m[9]); g(1, 6, 11, 12, m[10], m[11]);
+      g(2, 7, 8, 13, m[12], m[13]); g(3, 4, 9, 14, m[14], m[15]);
+      var nm = [];
+      for (var i = 0; i < 16; i++) nm[i] = m[W_B3_PERM[i]];
+      m = nm;
+    }
+    var out = [];
+    for (var j = 0; j < 16; j++) {
+      out[j] = j < 8 ? (st[j] ^ st[j + 8]) | 0 : (st[j] ^ cv[j - 8]) | 0;
+    }
+    return out;
+  }
+
+  /** keyed BLAKE3 → 前 16 字节 hex。key 必须恰好 32 字节，payload ≤ 1024 字节
+   *  （这里所有 payload 都是几十字节的短串，超过就直接报错，不静默算错）。 */
+  function wB3KeyedHex16(keyStr, payloadStr) {
+    var key = wUtf8(String(keyStr == null ? '' : keyStr));
+    var input = wUtf8(String(payloadStr == null ? '' : payloadStr));
+    if (key.length !== 32) throw wErr('签名密钥长度不对（' + key.length + '）', 'sign');
+    if (input.length > 1024) throw wErr('签名内容过长', 'sign');
+    var keyWords = wB3Words(key, 0, 32).slice(0, 8);
+    var blocks = Math.max(1, Math.ceil(input.length / 64));
+    var cv = keyWords;
+    for (var bi = 0; bi < blocks; bi++) {
+      var blen = Math.min(64, input.length - bi * 64);
+      var block = wB3Words(input, bi * 64, blen);
+      var flags = 16 | (bi === 0 ? 1 : 0) | (bi === blocks - 1 ? 2 : 0);
+      // 单 chunk（≤1024 字节）：counter 固定是 chunk 序号 0，不是块序号！
+      // 根节点（最后一块）也用 0 —— 传 bi 会在多块 payload 上算错（真踩过）。
+      var out = wB3Compress(cv, block, 0, 0, blen,
+                            bi === blocks - 1 ? (flags | 8) : flags);
+      if (bi === blocks - 1) {
+        var hex = '';
+        for (var k = 0; k < 4; k++) {
+          for (var b = 0; b < 4; b++) {
+            hex += ('0' + (((out[k] >>> (8 * b)) & 255).toString(16))).slice(-2);
+          }
+        }
+        return hex;
+      }
+      cv = out.slice(0, 8);
+    }
+  }
+
+  function wPad8(v) {
+    var s = String(v == null ? '' : v);
+    while (s.length < 8) s = '0' + s;
+    return s.slice(-8);
+  }
+
+  /** 3.1.10 OctSignature：拼接 32 字节 key 后做 keyed BLAKE3，取前 16 字节 hex。 */
+  function wOctSign(payload, keySource, endpoint, bucketSec) {
+    keySource = String(keySource == null ? '' : keySource);
+    var midStart = Math.floor((keySource.length - 8) / 2);
+    var mid = keySource.substr(midStart, 8);
+    var path = String(endpoint || '').trim().toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    var key = 'Ys3yx=j7' + wPad8(bucketSec) + mid + wPad8(path);
+    return wB3KeyedHex16(key, payload);
+  }
+
+  /** 登录签名（3.1.10）。payload: authCode=..&un=..，keySource = 手机号。 */
+  function wSignLogin310(phone, sms, timeMs) {
+    var bucket = Math.floor(Number(timeMs) / 30000) * 30;
+    return wOctSign('authCode=' + String(sms == null ? '' : sms)
+                    + '&un=' + String(phone == null ? '' : phone),
+                    String(phone == null ? '' : phone),
+                    '/api/v1/acc/login', bucket);
+  }
+
+  /** 启停设备签名（3.1.10）。query 的键排序；args 为空时整项跳过，
+   *  非空按 Java URLEncoder（空格→+）编码。身份/时间不够返回 null，不许裸发。 */
+  function wSignDevice310(query, token, uid, endpoint, srvTimeMs) {
+    token = String(token == null ? '' : token);
+    uid = String(uid == null ? '' : uid);
+    if (!(srvTimeMs > 0) || token.length < 8 || uid.length < 8 || !uid.trim()) return null;
+    var bucket = Math.floor(Number(srvTimeMs) / 30000) * 30;
+    var keys = Object.keys(query || {}).sort();
+    var parts = [];
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i], v = String(query[k] == null ? '' : query[k]);
+      if (k === 'args') {
+        if (v !== '') {
+          parts.push('args=' + String(encodeURIComponent(v))
+            .replace(/[!'()*]/g, function (c) {
+              return '%' + c.charCodeAt(0).toString(16).toUpperCase();
+            })
+            .replace(/%20/g, '+'));
+        }
+      } else {
+        parts.push(k + '=' + v);
+      }
+    }
+    var payload = parts.join('&') + bucket + token.slice(-8) + uid.slice(-8);
+    return wOctSign(payload, token, endpoint, bucket);
+  }
+
+  /** 积分上报 / 签到签名（3.1.10 App 通道）。adId 若带 & 参数按参数名排序。 */
+  function wSignScore310(adId, token, uid, srvTimeMs) {
+    token = String(token == null ? '' : token);
+    uid = String(uid == null ? '' : uid);
+    if (!(srvTimeMs > 0) || token.length < 8 || uid.length < 8) return null;
+    var bucket = Math.floor(Number(srvTimeMs) / 30000) * 30;
+    var parts = String(adId == null ? '' : adId).split('&').sort(function (a, b) {
+      var ka = a.split('=')[0], kb = b.split('=')[0];
+      return ka < kb ? -1 : (ka > kb ? 1 : 0);
+    });
+    var payload = parts.join('&') + bucket + token.slice(-8) + uid.slice(-8);
+    return wOctSign(payload, token, '/api/v1/acc/score/score-send', bucket);
+  }
+
   /** 账户信息（含账号编号）。**和 water.py 的 view_info 对应**。
    *  参考项目（life-798 的 fetchUidSync）在 uid 为空时就是来这里补的：
    *  `/acc/view-info` 的 `data.id` 才是签名要的那个编号。 */
@@ -7649,6 +7830,29 @@
     var got = String((d && (d.id || d.uid)) || '').trim();
     return got ? { uid: got, why: '' }
                : { uid: '', why: '账户信息里也没有账号编号' };
+  }
+
+  /** 3.1.10 启停设备签名前的准备：拿到 uid（≥8 位）+ 服务器时间。
+   *  uid 不够 / 时差还没校准（srvOffsetMs 为 0）时先读一次 view-info：
+   *  它既回 data.id，响应头 Date 又会顺手把 WATER.srvOffsetMs 校准。
+   *  拿到新 uid 就写回当前账号册（下次不用再读）。 */
+  async function wDevSignCtx(token, acct, kindKey) {
+    var uid = String((acct && acct.uid) || '').trim();
+    if (uid.length < 8 || !WATER.srvOffsetMs) {
+      try {
+        var d = await wViewInfo(token, true);
+        var got = String((d && (d.id || d.uid)) || '').trim();
+        if (got.length >= 8) {
+          uid = got;
+          var st = wLoad();
+          if (st && st[kindKey]) { st[kindKey].uid = uid; wSave(st); }
+        }
+      } catch (e) {
+        // uid 已有、只是校时没成功：按本机时间走，别让读信息失败挡住启停。
+        if (uid.length < 8) throw e;
+      }
+    }
+    return { uid: uid, srvTime: Date.now() + (WATER.srvOffsetMs || 0) };
   }
 
   /* 存款那一步在**上面**（wSaveRaw / wSave 一对，见「多账号」那段）。
@@ -8298,17 +8502,13 @@
      */
     login: async function (phone, sms, kind) {
       var k = (kind === 'score') ? 'score' : 'device';
-      var useApp = (k === 'device');
       var body = { authCode: sms, un: phone };
-      // 🔴 两条路的 body 都是**裸的**，不许带 cid / openCode（2026-11-08 实测）。
-      //    以前积分路往 body 里塞了 openCode + cid，服务端就当「这不是官方客户端」，
-      //    回「请升级最新版应用」—— 那句话是挡请求的，不是让人去应用商店升级。
-      //    两条路都要带 sign，只是盐不同：设备路 SALT_APP、积分路 SALT_MINI。
-      var path = '/acc/login?sign='
-        + (useApp ? wSignLogin(phone, sms) : wSignLogin(phone, sms, WATER.SALT_MINI));
-      var js = await wReq('POST', path, null, body,
-                          useApp ? WATER.T_DEVICE : WATER.T_ACCOUNT,
-                          useApp ? WATER.V_DEVICE : WATER.V_ACCOUNT);
+      // 🔴 2026-12-18（3.1.10 协议）：两条登录都走 App 通道（1,1 / VersionCode
+      //    3.1.10）。社区 PR #39 实测：小程序通道的 openCode 只有官方小程序签得
+      //    出来，第三方只能走 App；签名改 keyed BLAKE3（wSignLogin310）。
+      var now = Date.now() + (WATER.srvOffsetMs || 0);
+      var path = '/acc/login?sign=' + encodeURIComponent(wSignLogin310(phone, sms, now));
+      var js = await wReq('POST', path, null, body, WATER.T_DEVICE, WATER.V_DEVICE);
       var data = wCheck(js, '登录') || {};
       var al = (data.al && typeof data.al === 'object') ? data.al : data;
       var token = String((al && al.token) || '').trim();
@@ -8321,6 +8521,7 @@
         token: token, phone: String(phone || ''),
         uid: String((al && (al.uid || al.id)) || ''),
         eid: String((al && al.eid) || ''),
+        app: 1,
         at: Date.now()
       };
       if (!Array.isArray(st.devices)) st.devices = [];
@@ -8577,15 +8778,25 @@
       var SWITCHABLE = { '-88': 1, '-87': 1, '-82': 1 };
       var plan = [91, 21];
       var tried = [];
+      var tok = wDev(st);
+      var acct = wAcct(st, 'device') || {};
+      // 3.1.10：启停必须带 BLAKE3 签名，签名要 uid（≥8 位）和服务器时间。
+      var ctx = await wDevSignCtx(tok, acct, 'device');
+      if (String(ctx.uid || '').length < 8) {
+        throw wErr('没取到账号编号，无法计算签名；请到「我的」重新登录慧生活', 'data');
+      }
       for (var i = 0; i < plan.length; i++) {
         var ptype = plan[i];
-        // `cnt=1&args=` 不能省：部分设备缺这两个参数会回「验签失败」
-        // （WaterLite 1.3.2 的更新日志原话）。args 空串是合法的「没有可选项」。
+        var q = { did: String(did || ''), upgrade: 'true', ptype: String(ptype),
+                  rcp: 'false', cnt: '1' };
+        var sig = wSignDevice310(q, tok, ctx.uid, '/api/v1/dev/start',
+                                 Date.now() + (WATER.srvOffsetMs || 0));
+        if (!sig) throw wErr('无法计算签名（账号编号或时间缺失）', 'sign');
         var path = '/dev/start?did=' + enc + '&upgrade=true&ptype=' + ptype
-                 + '&rcp=false&cnt=1&args=';
+                 + '&rcp=false&cnt=1&sign=' + encodeURIComponent(sig);
         // 网络异常**不换通道**：那一发可能已经在机器上生效了，
         // 再发一次有「重复启动」的风险，而这是会扣钱的调用。
-        var js = await wReq('GET', path, wDev(st), null, WATER.T_DEVICE);
+        var js = await wReq('GET', path, tok, null, WATER.T_DEVICE, WATER.V_DEVICE);
         var code = Number(js && js.code);
         if (code === 0) {
           WATER_START = { ptype: ptype, tried: tried.concat([ptype + ':0']).join(','),
@@ -8602,7 +8813,11 @@
             e.tried = tried.join(',');
             throw e;
           }
-          var e2 = wErr(String((js && js.msg) || ('启动失败（code=' + code + '）')), 'biz', code);
+          var raw = String((js && js.msg) || '');
+          var e2 = (/版本过低|升级/.test(raw) && /应用|APP|版本/i.test(raw))
+            ? wErr('慧生活不认当前客户端版本（' + raw + '）；'
+                   + '这段时间先用官方「慧生活798」App', 'client', code)
+            : wErr(raw || ('启动失败（code=' + code + '）'), 'biz', code);
           e2.tried = tried.join(',');
           throw e2;
         }
@@ -8630,9 +8845,19 @@
     end: async function (did) {
       var st = wLoad();
       if (!wAcct(st, 'device') && !wAcct(st, 'score')) throw wErr('还没登录', 'auth');
+      var tok = wDev(st);
+      var acct = wAcct(st, 'device') || {};
+      var ctx = await wDevSignCtx(tok, acct, 'device');
+      if (String(ctx.uid || '').length < 8) {
+        throw wErr('没取到账号编号，无法计算签名；请到「我的」重新登录慧生活', 'data');
+      }
+      var q = { did: String(did || ''), rcp: 'false' };
+      var sig = wSignDevice310(q, tok, ctx.uid, '/api/v1/dev/end',
+                               Date.now() + (WATER.srvOffsetMs || 0));
+      if (!sig) throw wErr('无法计算签名（账号编号或时间缺失）', 'sign');
       var path = '/dev/end?did=' + encodeURIComponent(String(did || ''))
-               + '&rcp=false';
-      var js = await wReq('GET', path, wDev(st), null, WATER.T_DEVICE);
+               + '&rcp=false&sign=' + encodeURIComponent(sig);
+      var js = await wReq('GET', path, tok, null, WATER.T_DEVICE, WATER.V_DEVICE);
       var code = Number(js && js.code);
       if (code === 0) return '停止请求已发出，等设备结束和账单结算';
       if (code === -99) throw wErr('登录已过期，请重新登录', 'auth', code);
@@ -9115,7 +9340,11 @@
         var lk = useApp ? 'device' : 'score';
         if (st[lk]) { st[lk].uid = uid; wSave(st); }
       }
-      var sig = wSignScore(adid, lane.token, uid, useApp);
+      // 3.1.10 App 通道改用 BLAKE3（wSignScore310）；旧小程序分支保留 MD5。
+      var sig = useApp
+        ? wSignScore310(adid, lane.token, uid, Date.now() + (WATER.srvOffsetMs || 0))
+        : wSignScore(adid, lane.token, uid, false);
+      if (!sig) throw wErr('无法计算签名（账号编号或时间缺失）', 'sign');
       var q = '?sign=' + encodeURIComponent(sig);
       if (useApp) q += '&s=1';
       var body = { adId: adid, type: 101 };
@@ -9155,7 +9384,10 @@
         var lk = useApp ? 'device' : 'score';
         if (st[lk]) { st[lk].uid = uid; wSave(st); }
       }
-      var sig = wSignScore(adid, lane.token, uid, useApp);
+      var sig = useApp
+        ? wSignScore310(adid, lane.token, uid, Date.now() + (WATER.srvOffsetMs || 0))
+        : wSignScore(adid, lane.token, uid, false);
+      if (!sig) throw wErr('无法计算签名（账号编号或时间缺失）', 'sign');
       var q = '?sign=' + encodeURIComponent(sig);
       if (useApp) q += '&s=1';
       var body = useApp
@@ -9179,6 +9411,10 @@
     var msg = String((js && js.msg) || '').trim();
     if (/签名|验签|sign/i.test(msg)) throw wErr(WATER.SIGN_MSG, 'sign', code);
     if (/频繁|限流/.test(msg)) throw wErr(msg, 'limit', code);
+    if (/版本过低|升级/.test(msg) && /应用|APP|版本/i.test(msg)) {
+      throw wErr('慧生活不认当前客户端版本（' + msg + '）；'
+                 + '这段时间先用官方「慧生活798」App', 'client', code);
+    }
     throw wErr(msg || (what + '没成功'), 'biz', code);
   }
 

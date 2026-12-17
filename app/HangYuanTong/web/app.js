@@ -26620,10 +26620,6 @@ async function wtRunCurrent() {
   let alreadyN = 0;      // 平台说「今天已经做过了」的任务数（不是失败）
   let needPace = false;  // 两次提交之间至少 30 秒，第一次之前不用等
   let stopAll = false;
-  /* 自动档（慧生活账号管理里选的「自动」）：从 5 秒起跑，
-     撞平台限流就放慢并把这一条等 60 秒重试一次。 */
-  const autoPace = !!WT.autoPace;
-  let curGap = autoPace ? 5000 : (WT.runGap || 30000);
 
   // 🔴 0.40.3：外层是任务，内层是「这个任务做第几次」。
   for (let i = 0; i < plan.length && !stopAll; i += 1) {
@@ -26632,7 +26628,7 @@ async function wtRunCurrent() {
     for (let k = 0; k < n; k += 1) {
       // 等 30 秒放在**每次提交之前**（第一次除外）：这样无论上一条是成功、
       // 失败还是跳出，两次真实提交之间都隔着够长的时间。停下指令也在里面看。
-      if (needPace && !(await wtPace(curGap))) {
+      if (needPace && !(await wtPace(WT.runGap || 30000))) {
         stopped = true; stopAll = true; break;
       }
       needPace = true;
@@ -26645,14 +26641,7 @@ async function wtRunCurrent() {
       let bad = '', kind = '';
       {
         // 请求体、签名、错误分档全在 wtSubmitOne 里（后台也调它）。
-        let r0 = await wtSubmitOne(it);
-        /* 「自动」档撞限流（202 / kind=limit）：平台拒收、没有动账号，
-           不算失败。先放慢后续间隔（5→15→30 秒封顶），等 60 秒把这一条重试一次。 */
-        if (autoPace && r0 && !r0.ok && !r0.already && r0.kind === 'limit') {
-          curGap = Math.min(30000, Math.max(curGap * 2, 15000));
-          if (!(await wtPace(60000))) { stopped = true; stopAll = true; break; }
-          r0 = await wtSubmitOne(it);
-        }
+        const r0 = await wtSubmitOne(it);
         if (r0.already) {
           // 平台说「今天已经做过了」：这一条到此为止，不再试剩下那几次。
           // 不记失败 —— 账号、网络都没问题，只是今天真的做完了。

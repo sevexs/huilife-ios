@@ -38,11 +38,7 @@
      再快就有风控风险。这里只改「间隔」，不动任何请求本身。
      0 表示沿用原版默认值。 */
   function hlApplyGap() {
-    try {
-      /* -1 = 自动档：从 5 秒起，撞限流自动放慢并重试一次（见 app.js 的 autoPace） */
-      WT.autoPace = (Number(HL.gap) === -1);
-      WT.runGap = (Number(HL.gap) > 0) ? Number(HL.gap) : 0;
-    } catch (e) { }
+    try { WT.runGap = HL.gap || 0; } catch (e) { }
   }
   hlApplyGap();
 
@@ -258,9 +254,8 @@
           '<div class="hl-gap-k">任务间隔</div>' +
           '<div class="hl-gap-opts">' +
             hlGapOpt(0, '30 秒') + hlGapOpt(15000, '15 秒') + hlGapOpt(8000, '8 秒') +
-            hlGapOpt(5000, '5 秒') + hlGapOpt(-1, '自动') +
           '</div>' +
-          '<div class="hl-gap-tip">换号、提交之间都等这么久。调快容易撞平台限流；「自动」从 5 秒起，撞限流会自动放慢、等 60 秒重试一次。</div>' +
+          '<div class="hl-gap-tip">换号、提交之间都等这么久。调快容易撞平台限流。</div>' +
         '</div>' +
         '<div class="sheetbtns">' +
           '<button class="btn" id="hlSheetAdd">添加账号</button>' +

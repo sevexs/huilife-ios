@@ -9,8 +9,8 @@ workflows:
       xcode: latest
       vars:
         SCHEME: HangYuanTong
-        IOS_VER: "1.3.0"
-        IOS_BUILD: "15"
+        IOS_VER: "1.3.0.1"
+        IOS_BUILD: "16"
     scripts:
       - name: 装 xcodegen
         script: |

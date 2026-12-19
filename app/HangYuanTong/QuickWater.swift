@@ -217,8 +217,11 @@ enum WaterQuick {
 
     static func octSign(payload: String, token: String, uid: String,
                         endpoint: String, nowMs: Double) -> String {
-        let bucket = floor(nowMs / 30000.0) * 30000.0
-        let bstr = String(Int64(bucket))
+        // 🔴 官方 OctUtil 的时间桶是「秒」：floor(ms / 30000) * 30。
+        //    原来写成 floor(ms / 30000) * 30000，得到的是 13 位毫秒时间戳，
+        //    key 后 8 位和 payload 里的桶全错 ⇒ 启停必报「验签失败」。
+        let bucketSec = Int64(floor(nowMs / 30000.0)) * 30
+        let bstr = String(bucketSec)
         let key = "Ys3yx=j7" + pad8(bstr) + mid8(token) + endpoint8(endpoint)
         let full = payload + bstr + suffix8(token) + suffix8(uid)
         return b3KeyedHex16(key: key, payload: full)

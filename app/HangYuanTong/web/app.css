@@ -8813,13 +8813,27 @@ html[data-theme="dark"] .acctchip:active .acctchip-in { background: rgba(255, 25
       读代码的人猜不出来，判据也点不准（`check_water_ui` 点父按钮中心）。 */
 .wtrow2 { display: flex; align-items: stretch; }
 .wtrow2 > .row { flex: 1 1 auto; width: auto; min-width: 0; }
-/* 昨日消费行（2026-12-21）：上面一条发丝线靠 .wtstrip 的 border-top；
-   下面和「消费记录」那行之间要有同一条线。它在自己的 .wtrow2 里是
-   :last-child，`.row:last-child` 会把底边去掉 —— 这里按 id 补回来。
-   数值用正文色 + 等宽数字：它是这一行要读的那个数，别跟灰字混一起。 */
-#wtSpendRow { border-bottom: .5px solid var(--line); }
+/* 昨日消费行（2026-12-21；12-23 改成可点开的折叠头）：
+   上面一条发丝线靠 .wtstrip 的 border-top；下面和「消费记录」那行之间要有
+   同一条线。它在自己的 .wtrow2 里是 :last-child，`.row:last-child` 会把底边
+   去掉 —— 这里按 id 补回来。数值用正文色 + 等宽数字：它是这一行要读的那个数。
+   🔴 展开后 #wtSpendBox 里是 今日 / 昨日 / 近 7 天 / 近 30 天 四行，把
+      「今日消费、近七天消费这种」放进折叠区，不占首页一屏那点余量。 */
+#wtSpendOpen { margin-left: 0; margin-right: 0; padding: 12px 16px;
+               border-bottom: .5px solid var(--line); }
+#wtSpendOpen[aria-expanded="true"] .cpchev { transform: rotate(90deg); }
+#wtSpendBox { border-bottom: .5px solid var(--line); }
 #wtSpendV { color: var(--text); font-variant-numeric: tabular-nums; }
 #wtSpendV.unknown { color: var(--sub); font-size: calc(12px*var(--fs-k,1)); }
+.wtsprow {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 8px 0; min-height: 36px;
+  font-size: calc(13px*var(--fs-k,1));
+}
+.wtsprow + .wtsprow { border-top: .5px solid var(--line); }
+.wtsprow .k { color: var(--sub); flex: 0 0 auto; }
+.wtsprow .v { color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
+.wtsprow .v.unknown { color: var(--sub); font-size: calc(12px*var(--fs-k,1)); }
 
 /* ==================== 场地预约（0.57.0）====================
    一张「时段 × 场地」的色块表：

@@ -22764,6 +22764,18 @@ $('wtBillOpen').addEventListener('click', () => {
   $('wtBillBox').hidden = !open;
   $('wtBillOpen').setAttribute('aria-expanded', open ? 'true' : 'false');
 });
+// 昨日消费旁边的小三角（2026-12-23）：点开看今日 / 昨日 / 近 7 天 / 近 30 天。
+// 展开时才多翻页算 7 天 / 30 天，收起时不白打网络。
+$('wtSpendOpen').addEventListener('click', () => {
+  const open = $('wtSpendBox').hidden;
+  $('wtSpendBox').hidden = !open;
+  $('wtSpendOpen').setAttribute('aria-expanded', open ? 'true' : 'false');
+  WT.spendOpen = open;
+  if (open) {
+    wtPaintSpendBox();
+    wtSpendRefresh(true);
+  }
+});
 // 钱包充值（0.57.0）：和上面同一种「展开才出现」的形状。
 // 充值入口和「消费记录」并排（见 index.html 的 .wtrow2），点击互不影响。
 $('wtRcOpen').addEventListener('click', () => { wtRcToggle(); });
@@ -24147,13 +24159,19 @@ const WT = {
   billsPage: 0,
   billsMore: false,
   billsLoaded: false,
-  // ---- 昨日消费（2026-12-21）----
+  // ---- 消费统计（2026-12-21 昨日；2026-12-23 加周期面板）----
   // 从同一份账单里按手机本地日期把「昨天 00:00 ~ 今天 00:00」的消费加起来，
   // 充值 / 兑换 / 退款不算。null = 还没读到；{money, count, unknown, partial}。
   spend: null,
   spendErr: '',
   spendLoaded: false,
   spendKey: '',      // '账号|本地日期'，换号 / 跨天作废
+  // 展开小三角后的四段统计：{today, yest, d7, d30}，每段同上 + complete。
+  spendSet: null,
+  spendSetErr: '',
+  spendSetLoaded: false,
+  spendSetKey: '',
+  spendOpen: false,  // 周期面板是否展开（展开才多翻页算 7 天 / 30 天）
   live: null,        // {did,name,at} 本地记的「刚才你启动了」——**不是**服务端状态
   last: null,        // {did,name,at,money|null} 刚停完那一次的结算（内存，不落盘）
 
@@ -26833,29 +26851,47 @@ function billMoneyText(b, withSign) {
   return (billIsIn(b) ? '+' : '−') + '¥' + abs;
 }
 
-/* ---------------- 昨日消费（2026-12-21）----------------
- * 用户要的是一眼看到「昨天花了多少钱」。数据还是同一份 `/bill/lst-owner`：
- *   · 页面默认只读第一页（20 条），昨天那几条一般都在里面；
- *   · 不够覆盖到昨天 0 点（今天用得多）就继续往后翻几页，**不动界面上
+/* ---------------- 消费统计（2026-12-21 昨日；2026-12-23 加周期面板）----------------
+ * 用户要的是一眼看到「昨天花了多少钱」；2026-12-23 又让在它旁边加个小三角，
+ * 点开还能看今日消费、近 7 天、近 30 天。数据还是同一份 `/bill/lst-owner`：
+ *   · 页面默认只读第一页（20 条），覆盖不够就继续往后翻几页，**不动界面上
  *     「消费记录」那份列表**（那是用户点开看的）；
+ *   · 折叠着只翻到昨天；点开小三角才翻到 30 天前 —— 不展开就不多打那几页；
  *   · 只算花出去的：兑换 / 充值 / 退款 / 返还按 `billIsIn` 排除；
- *   · 没读到就说「没读到」，读到了但昨天没花钱才是 `¥0.00`（null ≠ 0）。
+ *   · 没读到就说「没读到」，读到了但没花钱才是 `¥0.00`（null ≠ 0）；
+ *   · 「近 7 天 / 近 30 天」按本地自然日算，都**含今天**。
  */
 function wtDayStamp() {
   const d = new Date();
   return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
 }
 
+/** 本地某天 00:00 的毫秒值：0=今天，-1=昨天，1=明天。 */
+function wtDayStart(offset) {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset,
+                  0, 0, 0, 0).getTime();
+}
+
+/** 四段统计区间（毫秒）。 */
+function wtSpendRanges() {
+  const tmr = wtDayStart(1);
+  return {
+    today: { start: wtDayStart(0), end: tmr },
+    yest:  { start: wtDayStart(-1), end: wtDayStart(0) },
+    d7:    { start: wtDayStart(-6), end: tmr },
+    d30:   { start: wtDayStart(-29), end: tmr },
+  };
+}
+
 /** 昨天本地 00:00 ~ 今天 00:00 的毫秒区间。 */
 function wtYesterdayRange() {
-  const d = new Date();
-  const today = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
-  const yest = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 0, 0, 0, 0);
-  return { start: yest.getTime(), end: today.getTime(),
+  const rg = wtSpendRanges().yest;
+  return { start: rg.start, end: rg.end,
            key: (WT.acctKey || '') + '|' + wtDayStamp() };
 }
 
-/** 这批账单里有没有已经翻到「昨天 0 点之前」的条目（列表按时间倒序）。 */
+/** 这批账单里有没有已经翻到指定起点之前的条目（列表按时间倒序）。 */
 function wtSpendReached(list, start) {
   const a = Array.isArray(list) ? list : [];
   for (let i = 0; i < a.length; i += 1) {
@@ -26866,9 +26902,8 @@ function wtSpendReached(list, start) {
 }
 
 /** 只算花出去的（兑换 / 充值 / 退款不算）。金额读不到的单独数：
- *  全是未知就说「没读到」，不能当成 ¥0.00。 */
-function wtSpendCalc(bills) {
-  const rg = wtYesterdayRange();
+ *  全是未知就说「金额没读到」，不能当成 ¥0.00。 */
+function wtSpendCalcIn(bills, rg) {
   let sum = 0, count = 0, unknown = 0;
   (Array.isArray(bills) ? bills : []).forEach((b) => {
     if (!b || !b.at || b.at < rg.start || b.at >= rg.end) return;
@@ -26879,6 +26914,19 @@ function wtSpendCalc(bills) {
   });
   return { money: (count === 0 || unknown < count) ? sum : null,
            count: count, unknown: unknown, partial: unknown > 0 && unknown < count };
+}
+
+function wtSpendCalc(bills) {
+  return wtSpendCalcIn(bills, wtYesterdayRange());
+}
+
+/** 一行消费统计的文案。extraPartial = 这批账单没翻到头（数值只是下限）。 */
+function wtSpendBrief(s, extraPartial) {
+  if (!s) return '—';
+  if (!s.count) return '¥0.00';
+  if (s.money === null) return '金额没读到';
+  return ((s.partial || extraPartial) ? '≥' : '') + '¥' + s.money.toFixed(2) +
+         ' · ' + s.count + ' 笔';
 }
 
 function wtPaintSpend() {
@@ -26895,43 +26943,93 @@ function wtPaintSpend() {
     return;
   }
   if (!WT.spendLoaded || !WT.spend) { el.textContent = '—'; return; }
-  const s = WT.spend;
-  if (!s.count) { el.textContent = '¥0.00'; return; }
-  if (s.money === null) { el.textContent = '金额没读到'; return; }
-  el.textContent = (s.partial ? '≥' : '') + '¥' + s.money.toFixed(2) +
-                   ' · ' + s.count + ' 笔';
+  el.textContent = wtSpendBrief(WT.spend);
+}
+
+/** 展开面板里的四行。没登 / 没读到要分开写，别把「没登录」写成「没花钱」。 */
+function wtPaintSpendBox() {
+  const box = $('wtSpendList'), tip = $('wtSpendTip');
+  if (!box) return;
+  const items = [['today', '今日消费'], ['yest', '昨日消费'],
+                 ['d7', '近 7 天'], ['d30', '近 30 天']];
+  const set = WT.spendSet;
+  let loading = false, none = false, bad = '';
+  if (!WT.accounts.device) {
+    none = true;
+  } else if (WT.billErr) {
+    bad = WT.billErr;
+  } else if (!WT.billsLoaded) {
+    loading = true;
+  } else if (WT.spendSetErr) {
+    bad = WT.spendSetErr;
+  } else if (!WT.spendSetLoaded) {
+    loading = true;
+  }
+  box.innerHTML = items.map(([k, label]) => {
+    let val = '—', cls = '';
+    const s = set && set[k];
+    if (loading && !s) { val = '读取中…'; }
+    else if (bad && !s) { val = '没读到'; cls = ' unknown'; }
+    else if (s) { val = wtSpendBrief(s, s.complete === false); }
+    return '<div class="wtsprow">' +
+             '<span class="k">' + label + '</span>' +
+             '<span class="v' + cls + '">' + val + '</span>' +
+           '</div>';
+  }).join('');
+  if (!tip) return;
+  tip.hidden = false;
+  tip.classList.remove('bad');
+  if (none) {
+    tip.textContent = '登录后显示';
+  } else if (bad) {
+    tip.classList.add('bad');
+    tip.textContent = '消费统计没读全：' + bad;
+  } else {
+    tip.textContent = '按手机本地日期统计，充值 / 兑换 / 退款不算；' +
+                      '「近 7 天」「近 30 天」含今天。';
+  }
 }
 
 let wtSpendSeq = 0;
 
-/** 算一次昨日消费。先用 WT.bills，覆盖不到昨天再自己翻页补（最多 10 页）。 */
-async function wtSpendRefresh() {
+/** 算一次消费统计。deep = 连展开面板里的今日 / 近 7 天 / 近 30 天一起算
+ *  （不传就看面板是否展开）；否则只翻到昨天，够折叠行显示就行。
+ *  先用 WT.bills，覆盖不到再自己翻页补（deep 最多 25 页，浅的 10 页）。 */
+async function wtSpendRefresh(deep) {
+  if (deep === undefined) deep = !!WT.spendOpen;
   const my = ++wtSpendSeq;
-  const rg = wtYesterdayRange();
-  const key = rg.key;
+  const rg = wtSpendRanges();
+  const key = (WT.acctKey || '') + '|' + wtDayStamp();
+  WT.spendSetLoaded = false;
+  if (!deep) { WT.spendSet = null; WT.spendSetErr = ''; }
   if (!WT.accounts.device) {
     WT.spend = null; WT.spendErr = ''; WT.spendLoaded = false; WT.spendKey = key;
-    wtPaintSpend();
+    WT.spendSet = null; WT.spendSetErr = '';
+    wtPaintSpend(); wtPaintSpendBox();
     return;
   }
   // 读失败 / 第一页都没读到：直接说没读到，别拿空列表算成 ¥0.00。
   if (WT.billErr) {
     WT.spend = null; WT.spendErr = WT.billErr; WT.spendLoaded = false; WT.spendKey = key;
-    wtPaintSpend();
+    WT.spendSet = null; WT.spendSetErr = WT.billErr;
+    wtPaintSpend(); wtPaintSpendBox();
     return;
   }
   if (!WT.billsLoaded) {
     WT.spend = null; WT.spendErr = ''; WT.spendLoaded = false; WT.spendKey = key;
-    wtPaintSpend();
+    WT.spendSet = null; WT.spendSetErr = '';
+    wtPaintSpend(); wtPaintSpendBox();
     return;
   }
   let bills = Array.isArray(WT.bills) ? WT.bills.slice() : [];
   let more = !!WT.billsMore;
   let page = WT.billsPage;
-  let complete = !more || wtSpendReached(bills, rg.start);
+  const needStart = deep ? rg.d30.start : rg.yest.start;
+  let complete = !more || wtSpendReached(bills, needStart);
   let err = '';
   let guard = 0;
-  while (!complete && guard < 10) {
+  const maxPages = deep ? 25 : 10;
+  while (!complete && guard < maxPages) {
     guard += 1;
     page += 1;
     try {
@@ -26942,7 +27040,7 @@ async function wtSpendRefresh() {
       const got = Array.isArray(r.items) ? r.items : [];
       bills = bills.concat(got);
       more = !!r.more;
-      complete = !more || wtSpendReached(got, rg.start) || wtSpendReached(bills, rg.start);
+      complete = !more || wtSpendReached(got, needStart) || wtSpendReached(bills, needStart);
     } catch (e) {
       err = (e && e.message) || '读不到';
       break;
@@ -26950,19 +27048,40 @@ async function wtSpendRefresh() {
   }
   if (my !== wtSpendSeq) return;
   if ((WT.acctKey || '') + '|' + wtDayStamp() !== key) return;
-  if (err || !complete) {
+
+  if (deep) {
+    // 30 天没读全不算失败：已经读到的照样算，各段自己标 complete，
+    // 没覆盖到的段在数字前加 ≥，别把「只读到一半」写成精确金额。
+    if (err) {
+           WT.spendSet = null; WT.spendSetErr = err;
+    } else {
+      const calc = {};
+      Object.keys(rg).forEach((k) => {
+        const one = wtSpendCalcIn(bills, rg[k]);
+        one.complete = !more || wtSpendReached(bills, rg[k].start);
+        calc[k] = one;
+      });
+      WT.spendSet = calc;
+      WT.spendSetErr = complete ? '' : '记录太多，30 天没读全';
+    }
+    WT.spendSetLoaded = true;
+    WT.spendSetKey = key;
+  }
+
+  const ydone = !more || wtSpendReached(bills, rg.yest.start);
+  if (err || !ydone) {
     WT.spend = null;
     WT.spendErr = err || '记录太多，昨天没读全';
     WT.spendLoaded = false;
     WT.spendKey = key;
-    wtPaintSpend();
-    return;
+  } else {
+    WT.spend = wtSpendCalcIn(bills, rg.yest);
+    WT.spendErr = '';
+    WT.spendLoaded = true;
+    WT.spendKey = key;
   }
-  WT.spend = wtSpendCalc(bills);
-  WT.spendErr = '';
-  WT.spendLoaded = true;
-  WT.spendKey = key;
   wtPaintSpend();
+  wtPaintSpendBox();
 }
 
 function wtPaintBills() {
@@ -27048,7 +27167,7 @@ async function wtLoadBills(more) {
     btn.disabled = false;
   }
   wtPaintBills();
-  await wtSpendRefresh();
+  await wtSpendRefresh(!!WT.spendOpen);
 }
 
 /* ---- 接水进行中（本机记的会话，**不是**服务端状态）---------------
@@ -27509,6 +27628,7 @@ function wtApplyState(st, quiet) {
   wtPaintMissions();
   wtPaintBills();
   wtPaintSpend();
+  wtPaintSpendBox();
   if (!WT.accounts.device) {
     // 设备账号才有余额/设备/账单；只登了积分账号时别去请求（会白报一个 auth 错）
     WT.balErr = '要用「设备登录」那个账号才能查余额和接水';
@@ -27788,6 +27908,7 @@ function wtForget() {
   WT.bills = []; WT.billErr = ''; WT.billsPage = 0;
   WT.billsMore = false; WT.billsLoaded = false;
   WT.spend = null; WT.spendErr = ''; WT.spendLoaded = false; WT.spendKey = '';
+  WT.spendSet = null; WT.spendSetErr = ''; WT.spendSetLoaded = false; WT.spendSetKey = '';
   WT.expired = false; WT.offNote = false;
   WT.loginKind = ''; WT.key = '';
   // 上一轮跑出来的进度：那是「那个人」的任务名，换个人以后一条都对不上
@@ -27803,6 +27924,7 @@ function wtForget() {
   WT.last = null;
   store.del(WT_LIVE_KEY);
   wtPaintSpend();
+  wtPaintSpendBox();
 }
 
 /** 账目单那一屏。删掉/切完之后要重画，所以单独抽出来。 */
@@ -28623,7 +28745,8 @@ async function wtLogout(kind) {
       WT.live = null; store.del(WT_LIVE_KEY);
       WT.last = null;
       WT.spend = null; WT.spendErr = ''; WT.spendLoaded = false; WT.spendKey = '';
-      wtPaintLive(); wtPaintLast(); wtPaintSpend();
+      WT.spendSet = null; WT.spendSetErr = ''; WT.spendSetLoaded = false; WT.spendSetKey = '';
+      wtPaintLive(); wtPaintLast(); wtPaintSpend(); wtPaintSpendBox();
     }
     clearInterval(WT.timer);
     WT.timer = 0; WT.cd = 0;
@@ -28646,6 +28769,7 @@ async function wtLogout(kind) {
   WT.bills = []; WT.billErr = ''; WT.billsPage = 0; WT.billsMore = false;
   WT.billsLoaded = false;
   WT.spend = null; WT.spendErr = ''; WT.spendLoaded = false; WT.spendKey = '';
+  WT.spendSet = null; WT.spendSetErr = ''; WT.spendSetLoaded = false; WT.spendSetKey = '';
   WT.accounts = { device: null, score: null };
   WT.live = null; store.del(WT_LIVE_KEY);      // 换账号了，上一个人接的水不关我事
   wtLiveStopPoll();                            // 轮询也得停，否则拿新账号去查旧会话
@@ -28653,6 +28777,7 @@ async function wtLogout(kind) {
   wtPaintLive();
   wtPaintLast();
   wtPaintSpend();
+  wtPaintSpendBox();
   clearInterval(WT.timer);
   WT.timer = 0; WT.cd = 0;
   $('wtSend').disabled = false;

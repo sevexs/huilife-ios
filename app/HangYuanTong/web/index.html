@@ -835,6 +835,18 @@
           <!-- 0.57.0：钱包充值的入口挂在这一行右端。
                2026-11-29 它搬进了顶上「饮水余额」那张卡（用户：「放进饮水余额框里」），
                这一行回到只放「消费记录」——铺满卡宽，判据里钉着 billGap == 0。 -->
+          <!-- 昨日消费（2026-12-21 用户要的）：按手机本地日期把昨天 0 点到
+               今天 0 点之间花出去的钱加起来，充值/兑换/退款不算。
+               🔴 和「消费记录」用同一份 `/bill/lst-owner`，只是自己多翻几页
+                  把昨天覆盖全；读不到写「没读到」，读到但没花钱才写 ¥0.00。 -->
+          <div class="wtrow2">
+            <div class="row" id="wtSpendRow">
+              <span class="k">昨日消费</span>
+              <span class="rowend">
+                <span class="v" id="wtSpendV">—</span>
+              </span>
+            </div>
+          </div>
           <div class="wtrow2">
             <button class="row tap" id="wtBillOpen" aria-expanded="false">
               <span class="k">消费记录</span>
